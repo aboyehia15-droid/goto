@@ -1737,7 +1737,7 @@ const RC_DEF={logos:1,title:1,who:1,role:1,hshifts:1,range:1,sum:1,printed:1,
   n_late:1,n_leave:1,n_open:1,n_edit:1,n_by:1,n_hol:1,
   r_hol:1,r_abs:1,r_none:1,
   m_in:1,m_out:1,m_flags:1,m_hol:1,t_present:1,t_leave:1,t_absent:1,t_none:1,t_late:1,t_early:1,
-  fs:'m',xn:[],xs:[]};
+  fs:'m',orient:'auto',xn:[],xs:[]};
 const RC_GROUPS=[
   ['رأس الكشف',[['logos','الشعارات'],['title','عنوان الكشف'],['who','اسم المعلم / الموظف'],['role','الوظيفة'],['hshifts','الفترات في رأس الكشف'],['range','المدة (من – إلى)']]],
   ['أعمدة الكشف الفردي',[['day','اليوم'],['hij','التاريخ الهجري'],['greg','التاريخ الميلادي'],['shift','الفترة'],['in','وقت الحضور'],['out','وقت الانصراف'],['status','الحالة'],['notes','الملاحظات']]],
@@ -1761,6 +1761,7 @@ function repColsPanel(pool){
     ${RC_GROUPS.map(([t,items])=>`<div class="rcg"><b>${t}</b><div class="rcl">${items.map(([k,l])=>chk(k,l)).join('')}</div></div>`).join('')}
     ${shs.length?`<div class="rcg"><b>الفترات الظاهرة</b><div class="rcl">${shs.map(([id,x])=>`<label><input type="checkbox" data-rs="${esc(id)}" ${C.xs.includes(id)?'':'checked'}>${esc(x.name)}</label>`).join('')}<label><input type="checkbox" data-rs="none" ${C.xs.includes('none')?'':'checked'}>بدون فترة</label></div></div>`:''}
     ${pool.length>1?`<div class="rcg"><b>الأسماء الظاهرة في الكشف الشامل</b><div class="row" style="gap:6px;margin-bottom:6px"><button class="btn sm" data-act="rcnames" data-v="all">تحديد الكل</button><button class="btn sm" data-act="rcnames" data-v="none">إلغاء الكل</button></div><div class="rcl names">${pool.map(x=>`<label><input type="checkbox" data-rn="${esc(x.id)}" ${C.xn.includes(x.id)?'':'checked'}>${esc(x.name)}</label>`).join('')}</div></div>`:''}
+    <div class="rcg"><b>اتجاه الصفحة (للطباعة والتصدير)</b><div class="rcl">${[['auto','تلقائي'],['port','رأسي (طولي)'],['land','أفقي (عرضي)']].map(([v,l])=>`<label><input type="radio" name="rcor" data-rcor="${v}" ${(C.orient||'auto')===v?'checked':''}>${l}</label>`).join('')}</div></div>
     <div class="rcg"><b>حجم خط الكشف</b><div class="rcl">${[['m','واضح (افتراضي)'],['l','كبير'],['xl','كبير جداً']].map(([v,l])=>`<label><input type="radio" name="rcfs" data-rcfs="${v}" ${C.fs===v?'checked':''}>${l}</label>`).join('')}</div></div>
     <div class="row" style="margin:4px 0 12px"><button class="btn sm" data-act="rcreset">إرجاع الإعدادات الافتراضية</button><span class="muted small">تنطبق على الطباعة وتصدير Excel معاً. التنسيق يبقى كما هو، والإعدادات تُحفظ على هذا الجهاز.</span></div>
   </details>`;
@@ -1791,7 +1792,7 @@ function reportScreen(fixedTid){
   const pool=tid==='all'?teachersSorted().filter(x=>(x.active!==false||days.some(d=>dayStatus(x.id,d).k==='present'))&&pf(x)):[];
   const xn=repCols().xn;
   const list=tid==='all'?pool.filter(x=>!xn.includes(x.id)):[{id:tid,...(S.teachers[tid]||{})}];
-  const land=tid==='all'&&days.length<=23;
+  const orient=repCols().orient||'auto',land=orient==='land'||(orient==='auto'&&tid==='all'&&days.length<=23);
   $('#pgstyle').textContent=land?'@page{size:A4 landscape;margin:8mm}':'@page{size:A4 portrait;margin:10mm}';
   const opts=teachersSorted();
   const ctrl=`<div class="card ctrl no-print">
@@ -1805,13 +1806,13 @@ function reportScreen(fixedTid){
     ${repColsPanel(pool)}
   </div>`;
   let body;
-  RC=repCols();
+  RC=repCols();RC._land=land;
   try{
   if(!days.length)body=empty('لا توجد أيام دوام ضمن هذه الفترة.');
   else if(!list.length||!list[0].name)body=empty('لا يوجد أفراد لعرضهم بهذا التصنيف.');
-  else if(tid==='all'&&days.length<=23)body=`<div class="papers land">${matrixSheet(list,days)}</div>`;
-  else body=`<div class="papers">${list.map(x=>teacherSheet(x,days)).join('')}</div>`;
-  }finally{RC=null}
+  else if(tid==='all'&&days.length<=23)body=`<div class="papers${land?' land':''}">${matrixSheet(list,days)}</div>`;
+  else body=`<div class="papers${land?' land':''}">${list.map(x=>teacherSheet(x,days)).join('')}</div>`;
+  }finally{if(RC)delete RC._land;RC=null}
   return ctrl+body;
 }
 const sheetHead=()=>(rcOn('logos')?`<div class="sh-logos"><img src="${LOGO_TA}" alt="شعار جمعية تعلم"><img src="${LOGO_IB}" alt="شعار مجمع ابن تيمية القرآني"></div>`:'')+(rcOn('title')?`<h1 class="sh-title">كشف حضور وانصراف</h1>`:'');
@@ -1840,7 +1841,7 @@ function teacherSheet(tc,days){
     });
   });
   const shs=personShifts(tc.id);
-  return `<section class="paper fs-${C.fs||'m'}" dir="rtl">${sheetHead()}
+  return `<section class="paper${C._land?' land':''} fs-${C.fs||'m'}" dir="rtl">${sheetHead()}
     ${(C.who||C.role||C.hshifts||C.range)?`<div class="sh-meta"><div class="who">${C.who?`<b>${tc.kind==='staff'?'الموظف':'المعلم'}:</b> ${esc(tc.name)}`:''}${C.role&&tc.role?`<div class="rl">${esc(tc.role)}</div>`:''}${C.hshifts&&shs.length?`<div class="rl">${shs.length>1?'الفترات':'الفترة'}: ${esc(shs.map(shiftText).join(' + '))}</div>`:''}</div>${periodBlock(days[0],days[days.length-1])}</div>`:''}
     <table class="sh"><thead><tr>${C.day?'<th>اليوم</th>':''}${C.hij?'<th>التاريخ الهجري</th>':''}${C.greg?'<th>التاريخ الميلادي</th>':''}${hasShift?'<th>الفترة</th>':''}${C.in?'<th>الحضور</th>':''}${C.out?'<th>الانصراف</th>':''}${C.status?'<th>الحالة</th>':''}${C.notes?'<th>ملاحظات</th>':''}${admin?'<th class="no-print"></th>':''}</tr></thead><tbody>${rows.join('')}</tbody></table>
     ${C.sum?`<div class="sh-sum">${sumLine(summarize(tc.id,days))}</div>`:''}<div class="sh-foot">${printedOn()}</div></section>`;
@@ -1872,7 +1873,7 @@ function matrixSheet(list,days){
     const s=summarize(tc.id,days);
     return `<tr><td class="n">${i+1}</td><td class="nm">${esc(tc.name)}</td>${cells}${TOT.map(x=>`<td class="tot">${s[x[2]]}</td>`).join('')}</tr>`;
   }).join('');
-  return `<section class="paper land fs-${C.fs||'m'}" dir="rtl">${sheetHead()}
+  return `<section class="paper${C._land?' land':''} fs-${C.fs||'m'}" dir="rtl">${sheetHead()}
     <div class="sh-meta"><div class="who"><b>${kindLbl}</b><div class="rl">العدد: ${list.length}</div>${shLine}</div>${periodBlock(days[0],days[days.length-1])}</div>
     <table class="sh mx${days.length>10?' dense':''}"><thead><tr><th rowspan="2" class="n">م</th><th rowspan="2" class="nm">اسم المعلم</th>${head}${TOT.length?`<th colspan="${TOT.length}">الإجمالي</th>`:''}</tr><tr class="sub">${days.map(()=>`<th class="io">${io}</th>`).join('')}${TOT.map(x=>`<th>${x[1]}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table>
     <div class="sh-foot">${printedOn()}</div></section>`;
@@ -1885,6 +1886,50 @@ function fitPapers(){
   });
 }
 addEventListener('resize',fitPapers);
+// ملف Excel حقيقي (xlsx) يُبنى داخل الجهاز دون أي مكتبة خارجية: اتجاه من اليمين لليسار، اتجاه الصفحة المختار، عنوان، حدود، وملاءمة عرض الصفحة عند الطباعة
+function xlsxBlob(rows,opt){
+  const X=s=>String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g,'');
+  const col=i=>{let s='';i++;while(i){const m=(i-1)%26;s=String.fromCharCode(65+m)+s;i=Math.floor((i-1)/26)}return s};
+  const n=rows[0].length,sz=opt.size||12,noteIdx=rows[0].indexOf('ملاحظات');
+  const all=[[opt.title],[opt.sub]].concat(rows);
+  const cell=(v,r,c,st)=>`<c r="${col(c)}${r}" t="inlineStr" s="${st}"><is><t xml:space="preserve">${X(v)}</t></is></c>`;
+  const sheetRows=all.map((r,i)=>{const R=i+1,st=i===0?1:i===1?2:i===2?3:4;
+    return `<row r="${R}">${(i<2?[r[0]]:r).map((v,j)=>cell(v,R,j,st===4&&j===noteIdx?5:st)).join('')}</row>`}).join('');
+  const widths=rows[0].map((h,j)=>{let w=String(h).length;rows.forEach(r=>{w=Math.max(w,String(r[j]??'').length)});return Math.min(Math.max(w+3,8),j===noteIdx?45:28)});
+  const sheet=`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><sheetViews><sheetView rightToLeft="1" workbookViewId="0"><pane ySplit="3" topLeftCell="A4" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>${widths.map((w,j)=>`<col min="${j+1}" max="${j+1}" width="${w}" customWidth="1"/>`).join('')}</cols><sheetData>${sheetRows}</sheetData><mergeCells count="2"><mergeCell ref="A1:${col(n-1)}1"/><mergeCell ref="A2:${col(n-1)}2"/></mergeCells><printOptions horizontalCentered="1"/><pageMargins left="0.35" right="0.35" top="0.5" bottom="0.5" header="0.3" footer="0.3"/><pageSetup paperSize="9" orientation="${opt.land?'landscape':'portrait'}" fitToWidth="1" fitToHeight="0"/></worksheet>`;
+  const styles=`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="4"><font><sz val="${sz}"/><name val="Arial"/></font><font><b/><sz val="${sz+5}"/><name val="Arial"/></font><font><sz val="${sz}"/><name val="Arial"/></font><font><b/><sz val="${sz}"/><name val="Arial"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFDDE9E6"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border><left style="thin"/><right style="thin"/><top style="thin"/><bottom style="thin"/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="6"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="center" readingOrder="2"/></xf><xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="center" readingOrder="2"/></xf><xf numFmtId="0" fontId="3" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1" readingOrder="2"/></xf><xf numFmtId="0" fontId="2" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1" readingOrder="2"/></xf><xf numFmtId="0" fontId="2" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center" wrapText="1" readingOrder="2"/></xf></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
+  const files={
+    '[Content_Types].xml':`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>`,
+    '_rels/.rels':`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`,
+    'xl/workbook.xml':`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><bookViews><workbookView/></bookViews><sheets><sheet name="الكشف" sheetId="1" r:id="rId1"/></sheets><definedNames><definedName name="_xlnm.Print_Titles" localSheetId="0">'الكشف'!$3:$3</definedName></definedNames></workbook>`,
+    'xl/_rels/workbook.xml.rels':`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`,
+    'xl/worksheets/sheet1.xml':sheet,'xl/styles.xml':styles};
+  return new Blob([zipStore(files)],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
+}
+// ضغط ZIP بسيط (تخزين بلا ضغط) يكفي لملفات Excel
+function zipStore(files){
+  const enc=new TextEncoder(),T=zipStore.T||(zipStore.T=(()=>{const t=new Uint32Array(256);for(let i=0;i<256;i++){let c=i;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;t[i]=c>>>0}return t})());
+  const crc=b=>{let c=0xFFFFFFFF;for(let i=0;i<b.length;i++)c=T[(c^b[i])&255]^(c>>>8);return (c^0xFFFFFFFF)>>>0};
+  const parts=[],cen=[];let off=0;
+  const u16=v=>[v&255,(v>>>8)&255],u32=v=>[v&255,(v>>>8)&255,(v>>>16)&255,(v>>>24)&255];
+  Object.entries(files).forEach(([name,txt])=>{
+    const nb=enc.encode(name),db=enc.encode(txt),c=crc(db);
+    const head=new Uint8Array([...u32(0x04034b50),...u16(20),...u16(0x0800),...u16(0),...u16(0),...u16(0x21),...u32(c),...u32(db.length),...u32(db.length),...u16(nb.length),...u16(0)]);
+    parts.push(head,nb,db);
+    cen.push(new Uint8Array([...u32(0x02014b50),...u16(20),...u16(20),...u16(0x0800),...u16(0),...u16(0),...u16(0x21),...u32(c),...u32(db.length),...u32(db.length),...u16(nb.length),...u16(0),...u16(0),...u16(0),...u16(0),...u32(0),...u32(off)]),nb);
+    off+=head.length+nb.length+db.length;
+  });
+  const cs=cen.reduce((n,b)=>n+b.length,0),cnt=Object.keys(files).length;
+  const end=new Uint8Array([...u32(0x06054b50),...u16(0),...u16(0),...u16(cnt),...u16(cnt),...u32(cs),...u32(off),...u16(0)]);
+  return new Blob([...parts,...cen,end]);
+}
+function exportXlsx(name,rows,land,title,sub,fs){
+  try{
+    const blob=xlsxBlob(rows,{land,title,sub,size:fs==='xl'?14:fs==='l'?13:12});
+    const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name+'.xlsx';document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},800);
+    toast('تم تجهيز ملف Excel','ok');return Promise.resolve();
+  }catch(e){return Promise.reject(e)}
+}
 function exportCsv(){
   // التصدير يلتزم بخانات الكشف المختارة: الأعمدة والأسماء والفترات والأيام ومحتوى الملاحظات
   const [f,t]=repRange(),days=workdays(f,t),tid=isAdmin()?U.rep.tid:Sess.tid;
@@ -1903,7 +1948,9 @@ function exportCsv(){
       if(st.k==='off'||(!C.r_hol&&st.k==='holiday')||(!C.r_abs&&st.k==='absent_ok')||(!C.r_none&&st.k==='none'))return;
       st.periods.forEach(p=>{if(st.k==='holiday'&&p.st.k!=='present'){p={...p,st:{...p.st,label:p.st.label||'إجازة رسمية',note:st.note}}}rows.push(COLS.map(c=>c[2](x,d,st,p)))})}));
   }finally{RC=null}
-  downloadText(`حضور-وانصراف-${f}_${t}.csv`,'\ufeff'+rows.map(r=>r.map(q).join(',')).join('\r\n'));
+  const orient=C.orient||'auto',landX=orient==='land'||(orient==='auto'&&COLS.length>8);
+  const who=tid==='all'?'كشف شامل':(S.teachers[tid]||{}).name||'';
+  exportXlsx(`كشف-حضور-وانصراف-${f}_${t}`,rows,landX,`كشف حضور وانصراف${who?' — '+who:''}`,`من ${greg(f)} إلى ${greg(t)}`,C.fs).catch(()=>{downloadText(`حضور-وانصراف-${f}_${t}.csv`,'\ufeff'+rows.map(r=>r.map(q).join(',')).join('\r\n'))});
 }
 function stepRep(dir){
   const r=U.rep;
@@ -2040,9 +2087,10 @@ document.addEventListener('change',e=>{
     else{const x=it[+el.dataset.bfi];x[el.dataset.f]=el.value;if(el.value&&!x.on)x.on=true}
     bulkSync();return;
   }
-  if(el.dataset&&(el.dataset.rc||el.dataset.rn||el.dataset.rs||el.dataset.rcfs)){
+  if(el.dataset&&(el.dataset.rc||el.dataset.rn||el.dataset.rs||el.dataset.rcfs||el.dataset.rcor)){
     const C=repCols();
-    if(el.dataset.rcfs)C.fs=el.dataset.rcfs;
+    if(el.dataset.rcor)C.orient=el.dataset.rcor;
+    else if(el.dataset.rcfs)C.fs=el.dataset.rcfs;
     else if(el.dataset.rc)C[el.dataset.rc]=el.checked?1:0;
     else{const arr=el.dataset.rn?'xn':'xs',v=el.dataset.rn||el.dataset.rs;C[arr]=C[arr].filter(x=>x!==v);if(!el.checked)C[arr].push(v)}
     saveRepCols();render();return;
