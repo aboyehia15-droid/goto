@@ -1732,7 +1732,7 @@ function repColsPanel(pool){
     ${shs.length?`<div class="rcg"><b>الفترات الظاهرة</b><div class="rcl">${shs.map(([id,x])=>`<label><input type="checkbox" data-rs="${esc(id)}" ${C.xs.includes(id)?'':'checked'}>${esc(x.name)}</label>`).join('')}<label><input type="checkbox" data-rs="none" ${C.xs.includes('none')?'':'checked'}>بدون فترة</label></div></div>`:''}
     ${pool.length>1?`<div class="rcg"><b>الأسماء الظاهرة في الكشف الشامل</b><div class="row" style="gap:6px;margin-bottom:6px"><button class="btn sm" data-act="rcnames" data-v="all">تحديد الكل</button><button class="btn sm" data-act="rcnames" data-v="none">إلغاء الكل</button></div><div class="rcl names">${pool.map(x=>`<label><input type="checkbox" data-rn="${esc(x.id)}" ${C.xn.includes(x.id)?'':'checked'}>${esc(x.name)}</label>`).join('')}</div></div>`:''}
     <div class="rcg"><b>حجم خط الكشف</b><div class="rcl">${[['m','واضح (افتراضي)'],['l','كبير'],['xl','كبير جداً']].map(([v,l])=>`<label><input type="radio" name="rcfs" data-rcfs="${v}" ${C.fs===v?'checked':''}>${l}</label>`).join('')}</div></div>
-    <div class="row" style="margin:4px 0 12px"><button class="btn sm" data-act="rcreset">إرجاع الإعدادات الافتراضية</button><span class="muted small">التنسيق يبقى كما هو، والإعدادات تُحفظ على هذا الجهاز.</span></div>
+    <div class="row" style="margin:4px 0 12px"><button class="btn sm" data-act="rcreset">إرجاع الإعدادات الافتراضية</button><span class="muted small">تنطبق على الطباعة وتصدير Excel معاً. التنسيق يبقى كما هو، والإعدادات تُحفظ على هذا الجهاز.</span></div>
   </details>`;
 }
 /* ---------- الكشوف ---------- */
@@ -1856,13 +1856,23 @@ function fitPapers(){
 }
 addEventListener('resize',fitPapers);
 function exportCsv(){
+  // التصدير يلتزم بخانات الكشف المختارة: الأعمدة والأسماء والفترات والأيام ومحتوى الملاحظات
   const [f,t]=repRange(),days=workdays(f,t),tid=isAdmin()?U.rep.tid:Sess.tid;
-  const r=U.rep;
+  const r=U.rep,C=repCols();
   const pf=x=>(r.ptype==='all'||(x.kind||'teacher')===r.ptype)&&(r.shift==='all'||(r.shift==='none'?!(x.shiftIds&&x.shiftIds.length):(x.shiftIds||[]).includes(r.shift)));
-  const list=tid==='all'?teachersSorted().filter(x=>x.active!==false&&pf(x)):[{id:tid,...(S.teachers[tid]||{})}];
+  const list=tid==='all'?teachersSorted().filter(x=>x.active!==false&&pf(x)&&!C.xn.includes(x.id)):[{id:tid,...(S.teachers[tid]||{})}];
   const q=v=>`"${String(v??'').replace(/"/g,'""')}"`;
-  const rows=[['الاسم','النوع','الفترة','اليوم','التاريخ الهجري','التاريخ الميلادي','الحضور','الانصراف','الحالة','تأخر (دقائق)','خروج مبكر (دقائق)','ملاحظات']];
-  list.forEach(x=>days.forEach(d=>{const st=dayStatus(x.id,d);st.periods.forEach(p=>{const s=p.st;rows.push([x.name,kindLabel(x.kind),p.sh?p.sh.name:'',DAYS[dow(d)],hij(d),greg(d),t12(s.in),t12(s.out),s.label,s.late||'',s.early||'',s.note])})}));
+  const COLS=[['who','الاسم',(x)=>x.name],['role','النوع',(x)=>kindLabel(x.kind)],['shift','الفترة',(x,d,st,p)=>p.sh?p.sh.name:''],['day','اليوم',(x,d)=>DAYS[dow(d)]],['hij','التاريخ الهجري',(x,d)=>hij(d)],['greg','التاريخ الميلادي',(x,d)=>greg(d)],
+    ['in','الحضور',(x,d,st,p)=>t12(p.st.in)],['out','الانصراف',(x,d,st,p)=>t12(p.st.out)],['status','الحالة',(x,d,st,p)=>p.st.label],
+    ['n_late','تأخر (دقائق)',(x,d,st,p)=>p.st.late||''],['n_late','خروج مبكر (دقائق)',(x,d,st,p)=>p.st.early||''],['notes','ملاحظات',(x,d,st,p)=>p.st.note]].filter(c=>C[c[0]]);
+  if(!COLS.length){toast('اختر خانة واحدة على الأقل لتصديرها','bad');return}
+  const rows=[COLS.map(c=>c[1])];
+  RC=C;
+  try{
+    list.forEach(x=>days.forEach(d=>{const st=dayStatus(x.id,d);
+      if(st.k==='off'||(!C.r_hol&&st.k==='holiday')||(!C.r_abs&&st.k==='absent_ok')||(!C.r_none&&st.k==='none'))return;
+      st.periods.forEach(p=>{if(st.k==='holiday'&&p.st.k!=='present'){p={...p,st:{...p.st,label:p.st.label||'إجازة رسمية',note:st.note}}}rows.push(COLS.map(c=>c[2](x,d,st,p)))})}));
+  }finally{RC=null}
   downloadText(`حضور-وانصراف-${f}_${t}.csv`,'\ufeff'+rows.map(r=>r.map(q).join(',')).join('\r\n'));
 }
 function stepRep(dir){
