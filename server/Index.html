@@ -400,7 +400,7 @@ function call(action,payload){
 
 /* ---------- الحالة ---------- */
 const S={today:'',ver:-1,holidays:{},shifts:{},att:{},requests:[],teachers:{},me:null,sheetUrl:'',settings:{},extra:[],duty:[],messages:[],admin:null,users:[],permNames:{}};
-const U={tab:null,busy:false,rep:null,list:null,lmode:'teacher',lsel:'',err:''};
+const U={tab:null,busy:false,rep:null,list:null,lmode:'teacher',lsel:'',err:''};try{U.lname=Store.get('att_lname')||''}catch(e){}
 
 function setState(st){
   S._raw=st;
@@ -710,17 +710,22 @@ function loginScreen(){
   const admin=U.lmode==='admin';
   let body;
   const pinField=(id,label,ac)=>`<div class="field"><label for="${id}">${label}</label><input class="pin" type="password" inputmode="numeric" autocomplete="${ac}" id="${id}" maxlength="8" data-enter="dologin"></div>`;
+  const nameField=`<div class="field"><label for="lname">${admin?'اسم المستخدم':'اسمك'}</label><input id="lname" type="text" autocomplete="username" dir="auto" placeholder="${admin?'اسمك كما سجّلته الإدارة':'اكتب اسمك (الأول أو الكامل)'}" value="${esc(U.lname||'')}"></div>`;
   if(admin){
-    const ad=U.admins||[];
-    body=(ad.length>1?`<div class="field"><label for="lu">المستخدم</label><select id="lu" data-bind="lusr">${ad.map(x=>`<option value="${esc(x.id)}" ${x.id===(U.lusr||'admin')?'selected':''}>${esc(x.name)}</option>`).join('')}</select></div>`:'')
-      +pinField('lp','رمز الدخول','current-password')+`<button class="btn primary" data-act="dologin">دخول</button>`;
+    body=nameField+pinField('lp','رمز الدخول','current-password')+`<button class="btn primary" data-act="dologin">دخول</button>`;
+  }
+  else if(!U.first){
+    body=nameField+pinField('lp','رمز الدخول','current-password')+`<button class="btn primary" data-act="dologin">دخول</button>`
+      +`<p class="muted small" style="margin-top:12px;text-align:center"><button class="btn sm" data-act="lfirst">أول مرة؟ فعّل حسابك</button></p>`;
+    if(!U.list.length)body=empty('لم تضف الإدارة الأسماء بعد.');
   }
   else{
-    const sel=U.list.find(x=>x.id===U.lsel);
-    body=`<div class="field"><label for="ln">الاسم</label><select id="ln" data-bind="lsel"><option value="">اختر اسمك…</option>${U.list.map(x=>`<option value="${esc(x.id)}" ${x.id===U.lsel?'selected':''}>${esc(x.name)}${x.kind==='staff'?' (موظف)':''}${x.activated?'':' (لم يفعّل بعد)'}</option>`).join('')}</select></div>`;
-    if(sel&&sel.activated)body+=pinField('lp','رمز الدخول','current-password')+`<button class="btn primary" data-act="dologin">دخول</button>`;
-    else if(sel)body+=`<p class="muted small" style="margin-top:0">هذه أول مرة لك. أنشئ رمز دخول من 4 إلى 8 أرقام واحفظه، فستحتاجه عند الدخول من أي جوال.</p>`+pinField('lp','الرمز الجديد','new-password')+`<div class="field"><label for="lp2">أعد كتابة الرمز</label><input class="pin" type="password" inputmode="numeric" autocomplete="new-password" id="lp2" maxlength="8" data-enter="doactivate"></div><button class="btn primary" data-act="doactivate">تفعيل حسابي والدخول</button>`;
-    if(!U.list.length)body=empty('لم تضف الإدارة الأسماء بعد.');
+    const pend=U.list.filter(x=>!x.activated);
+    const sel=pend.find(x=>x.id===U.lsel);
+    body=`<p class="muted small" style="margin-top:0">تفعيل الحساب يكون مرة واحدة فقط. بعدها تدخل بكتابة اسمك ورمزك.</p><div class="field"><label for="ln">اسمك</label><select id="ln" data-bind="lsel"><option value="">اختر اسمك…</option>${pend.map(x=>`<option value="${esc(x.id)}" ${x.id===U.lsel?'selected':''}>${esc(x.name)}${x.kind==='staff'?' (موظف)':''}</option>`).join('')}</select></div>`;
+    if(sel)body+=`<p class="muted small" style="margin-top:0">أنشئ رمز دخول من 4 إلى 8 أرقام واحفظه، فستحتاجه عند الدخول من أي جوال.</p>`+pinField('lp','الرمز الجديد','new-password')+`<div class="field"><label for="lp2">أعد كتابة الرمز</label><input class="pin" type="password" inputmode="numeric" autocomplete="new-password" id="lp2" maxlength="8" data-enter="doactivate"></div><button class="btn primary" data-act="doactivate">تفعيل ودخول</button>`;
+    if(!pend.length)body=`<p class="muted small">كل الحسابات مفعّلة. ارجع وادخل باسمك ورمزك.</p>`;
+    body+=`<p class="muted small" style="margin-top:12px;text-align:center"><button class="btn sm" data-act="lfirst">↩ رجوع للدخول</button></p>`;
   }
   const cancel=U.addMode?`<button class="btn sm" data-act="canceladd" style="margin-bottom:12px">${ic('prev')}العودة لحسابي</button>`:'';
   return `<div class="card" style="max-width:460px;margin-inline:auto">${cancel}<h2>${U.addMode?'إضافة حساب آخر على هذا الجهاز':'تسجيل الدخول'}</h2>
@@ -740,9 +745,11 @@ function maybeGreet(){
 async function doLogin(){
   const pin=($('#lp')||{}).value||'';
   if(!/^\d{4,8}$/.test(pin)){toast('اكتب الرمز (4 إلى 8 أرقام)','bad');return}
-  if(U.lmode==='teacher'&&!U.lsel){toast('اختر اسمك أولاً','bad');return}
+  const nm=(($('#lname')||{}).value||'').trim();
+  if(nm.length<2){toast('اكتب اسمك','bad');return}
+  U.lname=nm;try{Store.set('att_lname',nm)}catch(e){}
   await guard(async()=>{
-    const r=U.lmode==='admin'?await call('adminLogin',{pin,uid:U.lusr||'admin'}):await call('login',{tid:U.lsel,pin});
+    const r=await call('nameLogin',{name:nm,pin,mode:U.lmode==='admin'?'admin':'teacher'});
     await afterLogin(r);
   });
 }
@@ -1936,7 +1943,7 @@ const A={
   retry:()=>{U.err='';render();loadList()},
   retryState:()=>{U.err='';render();loadState().catch(e=>{if(e.auth)logout('انتهت الجلسة. سجّل الدخول من جديد.');else{U.err=e.message;render()}})},
   lmode:d=>{U.lmode=d.v;render()},
-  dologin:()=>doLogin(), doactivate:()=>doActivate(),
+  dologin:()=>doLogin(), doactivate:()=>doActivate(), lfirst:()=>{U.first=!U.first;U.lsel='';render()},
   logout:()=>{if(confirm('تسجيل الخروج من هذا الجوال؟'))pushLeave().finally(()=>logout())},
   refresh:()=>guard(async()=>{await loadState();toast('تم التحديث')}),
   punch:d=>doPunch(d.sid), punchp:d=>doPunch(d.sid), bioOn:()=>bioOn(), bioOff:()=>{Store.del('att_bio_'+Sess.tid);toast('تم إيقاف قفل البصمة');render()},

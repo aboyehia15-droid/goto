@@ -138,6 +138,7 @@ function api(req) {
       case 'activate': return withLock_(function () { return activate_(p); });
       case 'login': return login_(p);
       case 'adminLogin': return adminLogin_(p);
+      case 'nameLogin': return nameLogin_(p);
       case 'pushKey': return { ok: true, key: vapid_().pub };
     }
     const s = session_(p.token);
@@ -777,6 +778,36 @@ function login_(p) {
   }
   clearFails_(id);
   return { ok: true, token: makeToken_('teacher', t.id, t.pin), role: 'teacher', tid: t.id, name: t.name };
+}
+// ---------- الدخول بكتابة الاسم والرمز (بدون البحث في قائمة الأسماء) ----------
+function normName_(s) {
+  return S_(s).replace(/[ً-ٰٟـ]/g, '').replace(/[أإآٱ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/ؤ/g, 'و').replace(/ئ/g, 'ي')
+    .replace(/[٠-٩]/g, function (d) { return d.charCodeAt(0) - 1632; }).replace(/\s+/g, ' ').trim().toLowerCase();
+}
+function nameHit_(full, q) { const f = normName_(full); return f === q || (' ' + f + ' ').indexOf(' ' + q + ' ') >= 0 || (q.length >= 3 && f.indexOf(q) === 0); }
+function nameLogin_(p) {
+  const q = normName_(p.name), pin = String(p.pin || '');
+  if (q.length < 2) fail_('اكتب اسمك');
+  if (!validPin_(pin)) fail_('اكتب الرمز (4 إلى 8 أرقام)');
+  guardFails_('n_' + q);
+  const hits = [];
+  if (p.mode === 'admin') {
+    if (nameHit_(ownerName_(), q) || q === 'admin' || q === 'المدير') { const st = getSetting_('adminPin'); if (st && checkPin_(pin, st)) hits.push({ uid: 'admin' }); }
+    allUsers_().forEach(function (u) { if (u.active && u.pin && nameHit_(u.name, q) && checkPin_(pin, u.pin)) hits.push({ uid: u.id }); });
+    if (hits.length === 1) { clearFails_('n_' + q); return adminLogin_({ uid: hits[0].uid, pin: pin }); }
+  } else {
+    let notActive = false;
+    allTeachers_().forEach(function (t) {
+      if (!t.active || !nameHit_(t.name, q)) return;
+      if (!t.pin) { notActive = true; return; }
+      if (checkPin_(pin, t.pin)) hits.push(t);
+    });
+    if (hits.length === 1) { clearFails_('n_' + q); return login_({ tid: hits[0].id, pin: pin }); }
+    if (!hits.length && notActive) fail_('حسابك لم يُفعَّل بعد. اضغط «أول مرة؟ فعّل حسابك» وأنشئ رمزك.');
+  }
+  if (hits.length > 1) fail_('يوجد أكثر من اسم مشابه. اكتب اسمك كاملاً.');
+  addFail_('n_' + q);
+  fail_('الاسم أو الرمز غير صحيح');
 }
 // ---------- مستخدمو الإدارة والصلاحيات ----------
 function ownerName_() { return getSetting_('ownerName') || 'المدير العام'; }
