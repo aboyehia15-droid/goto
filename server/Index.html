@@ -2139,5 +2139,76 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden)poll()});
   render();
 })();
 </script>
+<!-- زر العين: يُظهر/يُخفي كلمة المرور في كل خانة كلمة مرور (بما فيها التي تظهر لاحقاً) -->
+<style id="pw-eye-css">
+.pw-eye-wrap{position:relative;display:inline-block;max-width:100%;vertical-align:middle}
+.pw-eye-wrap.pw-block{display:block;width:100%}
+.pw-eye-wrap>input{box-sizing:border-box;padding-inline-end:42px!important}
+.pw-eye-wrap.pw-block>input{width:100%}
+.pw-eye-btn{position:absolute;inset-inline-end:4px;top:50%;transform:translateY(-50%);width:34px;height:34px;display:grid;place-items:center;border:0;background:transparent;cursor:pointer;color:#5b6660;border-radius:8px;padding:0;margin:0;line-height:1;z-index:2}
+.pw-eye-btn:hover{background:rgba(0,0,0,.06);color:#14513f}
+.pw-eye-btn:focus-visible{outline:2px solid #14513f}
+.pw-eye-btn svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+</style>
+<script id="pw-eye-js">
+(function () {
+  var OPEN = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>';
+  var SHUT = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3l18 18"/><path d="M10.6 5.1A10.7 10.7 0 0 1 12 5c6.4 0 10 7 10 7a17.6 17.6 0 0 1-3.2 4.1M6.6 6.6C3.8 8.4 2 12 2 12s3.6 7 10 7a9.7 9.7 0 0 0 5.4-1.6"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>';
+  function hasOwnEye(inp) {
+    var p = inp.parentElement; if (!p) return false;
+    var bs = p.querySelectorAll('button'); for (var i = 0; i < bs.length; i++) { if (/👁|إظهار|اظهار/.test(bs[i].textContent + (bs[i].title || ''))) return true; }
+    return false;
+  }
+  function add(inp) {
+    if (inp.dataset.pwEye || !inp.isConnected) return;
+    inp.dataset.pwEye = '1';
+    if (hasOwnEye(inp)) return;
+    var cs = getComputedStyle(inp), par = inp.parentElement;
+    if (!par) return;
+    var pcs0 = getComputedStyle(par), inner = par.clientWidth - parseFloat(pcs0.paddingLeft) - parseFloat(pcs0.paddingRight);
+    var full = cs.display === 'block' || inp.style.width === '100%' || (inner > 0 && inp.offsetWidth >= inner - 4);
+    var w = document.createElement('span');
+    w.className = 'pw-eye-wrap' + (full ? ' pw-block' : '');
+    var pcs = getComputedStyle(par);
+    if (pcs.display.indexOf('flex') >= 0) {
+      w.classList.add('pw-block'); w.style.flex = cs.flex; w.style.minWidth = '0';
+      if (pcs.flexDirection.indexOf('row') === 0 && cs.flexGrow === '0') w.style.width = inp.offsetWidth + 'px';
+    } else if (pcs.display === 'grid') w.classList.add('pw-block');
+    if (cs.marginTop !== '0px' || cs.marginBottom !== '0px') { w.style.marginTop = cs.marginTop; w.style.marginBottom = cs.marginBottom; inp.style.marginTop = '0'; inp.style.marginBottom = '0'; }
+    par.insertBefore(w, inp); w.appendChild(inp);
+    var b = document.createElement('button');
+    b.type = 'button'; b.className = 'pw-eye-btn'; b.tabIndex = 0;
+    b.title = 'إظهار كلمة المرور'; b.setAttribute('aria-label', 'إظهار كلمة المرور'); b.innerHTML = OPEN;
+    b.addEventListener('mousedown', function (e) { e.preventDefault(); });
+    b.addEventListener('click', function (e) {
+      e.preventDefault(); e.stopPropagation();
+      var show = inp.type === 'password';
+      inp.type = show ? 'text' : 'password';
+      b.innerHTML = show ? SHUT : OPEN;
+      b.title = show ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'; b.setAttribute('aria-label', b.title);
+    });
+    w.appendChild(b);
+  }
+  // نضيف الزر عندما تظهر الخانة على الشاشة (حتى نقيس عرضها الصحيح)
+  var io = 'IntersectionObserver' in window ? new IntersectionObserver(function (es) {
+    es.forEach(function (e) { if (e.isIntersecting || e.target.offsetParent) { io.unobserve(e.target); add(e.target); } });
+  }) : null;
+  function watch(inp) {
+    if (inp.dataset.pwEye || inp.dataset.pwWatch) return;
+    if (inp.offsetParent || !io) add(inp); else { inp.dataset.pwWatch = '1'; io.observe(inp); }
+  }
+  function scan(root) {
+    if (!root || !root.querySelectorAll) return;
+    if (root.matches && root.matches('input[type="password"]')) watch(root);
+    var l = root.querySelectorAll('input[type="password"]'); for (var i = 0; i < l.length; i++) watch(l[i]);
+  }
+  function start() {
+    scan(document);
+    new MutationObserver(function (ms) { ms.forEach(function (m) { for (var i = 0; i < m.addedNodes.length; i++) scan(m.addedNodes[i]); }); })
+      .observe(document.documentElement, { childList: true, subtree: true });
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
+})();
+</script>
 </body>
 </html>
