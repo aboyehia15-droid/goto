@@ -132,7 +132,9 @@ function resetAdmin() {
   const pw = String(Math.floor(100000 + Math.random() * 900000));
   setUserCells_(a.row, { pass: hashPass_(pw), status: U_ACTIVE });
   CacheService.getScriptCache().remove('fail_' + a.username.toLowerCase());
-  return 'اسم الدخول: ' + a.username + ' | كلمة المرور المؤقتة: ' + pw + ' — غيّرها بعد الدخول.';
+  const msg = 'اسم الدخول: ' + a.username + ' | كلمة المرور المؤقتة: ' + pw + ' — غيّرها بعد الدخول.';
+  console.log(msg); // يظهر في «سجل التنفيذ» أسفل المحرر
+  return msg;
 }
 
 function api(req) {
