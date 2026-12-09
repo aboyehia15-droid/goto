@@ -2240,5 +2240,34 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden)poll()});
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
 })();
 </script>
+<!-- شريط العودة إلى بوابة المجمع (يظهر أعلى كل شاشة) -->
+<style id="ibt-portal-css">
+:root{--ibt-bar:calc(38px + env(safe-area-inset-top,0px))}
+#ibt-portal-bar{position:fixed;top:0;left:0;right:0;z-index:45;height:var(--ibt-bar);padding:env(safe-area-inset-top,0px) 10px 0;display:flex;align-items:center;justify-content:center;gap:8px;background:linear-gradient(135deg,#0e6b5c,#12866f);color:#fff!important;text-decoration:none!important;font:700 15.5px/1 "Segoe UI",Tahoma,"Noto Naskh Arabic",Arial,sans-serif;direction:rtl;box-shadow:0 2px 8px rgba(0,0,0,.2);box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+#ibt-portal-bar:hover,#ibt-portal-bar:focus-visible{filter:brightness(1.1)}
+#ibt-portal-bar .ibt-h{background:#fff;color:#0e6b5c;border-radius:8px;width:26px;height:26px;display:grid;place-items:center;font-size:15px}
+#ibt-portal-sp{height:var(--ibt-bar);flex:none}
+.appbar{top:var(--ibt-bar)!important}
+@media print{#ibt-portal-bar,#ibt-portal-sp{display:none!important}}
+</style>
+<script id="ibt-portal-js">
+(function () {
+  try { if (window.top !== window.self) return; } catch (e) { return; }
+  var q = new URLSearchParams(location.search), h = location.hash || '';
+  if (false) { document.getElementById('ibt-portal-css').disabled = true; return; }
+  function put() {
+    if (!document.body || document.getElementById('ibt-portal-bar')) return;
+    var a = document.createElement('a');
+    a.id = 'ibt-portal-bar'; a.href = 'https://ibntaymiyah.pages.dev/'; a.title = 'العودة إلى بوابة مجمع ابن تيمية';
+    a.innerHTML = '<span class="ibt-h">🏠</span><span>العودة إلى بوابة المجمع</span>';
+    var sp = document.createElement('div'); sp.id = 'ibt-portal-sp';
+    document.body.insertBefore(sp, document.body.firstChild);
+    document.body.appendChild(a);
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', put); else put();
+  // بعض التطبيقات تعيد رسم الصفحة كاملة: نعيد الشريط إن اختفى
+  setInterval(function () { if (!document.getElementById('ibt-portal-bar') || !document.getElementById('ibt-portal-sp')) { var o = document.getElementById('ibt-portal-bar'); if (o) o.remove(); var s = document.getElementById('ibt-portal-sp'); if (s) s.remove(); put(); } }, 1500);
+})();
+</script>
 </body>
 </html>
