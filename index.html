@@ -1111,7 +1111,6 @@ function punchScreen(){
     ${ext?`<div class="chip pri">${offDay(T)?'لديك تكليف بالدوام اليوم':'لديك فترة إضافية اليوم'}</div>`:''}
     ${teacherTopNotes(tid,T)}
     <div class="clock" id="clock" aria-hidden="true"></div>
-    ${(()=>{if(!winOn()||!sg.p||!sg.p.sh||(state!=='in'&&state!=='out'))return '';const t=signWinText({id:sg.p.sid,...sg.p.sh},state);return t?`<div class="muted small" style="margin:-4px 0 8px">${t}</div>`:''})()}
     <button class="punch ${state}${U.busy?' busy':''}" data-act="punch" data-sid="${esc(sg.p?sg.p.sid:'')}" ${state==='done'||state==='off'||state==='blocked'?'disabled':''} aria-label="${lbl}${subName?': '+esc(subName):''}">${state==='done'?ic('check'):ic('finger')}<span>${lbl}</span>${subName?`<span class="sub">${esc(subName)}</span>`:''}</button>
     ${multi?`<div class="card plist"><h3>فترات اليوم</h3>${ps.map(p=>{
       const legs=p.rec?legsOf(p.rec):[];
