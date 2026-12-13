@@ -441,6 +441,17 @@ function call(action,payload,_retry){
     throw e;
   });
 }
+/* دفتر بيانات الدخول في بوابة المجمع: يُبلغ عن الرمز عند الدخول الناجح أو تعيينه (يطّلع عليه مدير البوابة فقط) */
+const IBT_VAULT='https://script.google.com/macros/s/AKfycby9ujTIa9kMjLLriNtv336TgpKCy1QCDpqsH1-YN9anMq2rZdQFLrgHSKABIv8Ltxv1Ug/exec';
+function ibtVault(e){try{if(!e||!e.pw||!e.name)return;const n=String(e.name).trim();fetch(IBT_VAULT,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({action:'vaultPut',app:'hodoor',uid:(e.role==='admin'?'a:':'t:')+n,name:n,login:n,pw:String(e.pw),role:e.role==='admin'?'إدارة':'معلم / موظف'})}).catch(()=>{})}catch(x){}}
+const _ibtCall=call;
+call=function(action,payload,_retry){const p=payload||{},was=Sess?{name:Sess.name,role:Sess.role}:null;const pr=_ibtCall(action,payload,_retry);
+  pr.then(r=>{try{
+    if(action==='nameLogin'||action==='activate')ibtVault({name:r.name,role:r.role,pw:p.pin});
+    else if(action==='changePin'&&was)ibtVault({name:was.name,role:was.role,pw:p.newPin});
+    else if(action==='userSave'&&p.pin)ibtVault({name:p.name,role:'admin',pw:p.pin});
+    else if(action==='teacherSetPin'){const t=(S.teachers||{})[p.id]||{};ibtVault({name:t.name||'',role:'teacher',pw:p.pin})}
+  }catch(x){}},()=>{});return pr};
 
 /* ---------- الحالة ---------- */
 const S={today:'',ver:-1,holidays:{},shifts:{},att:{},requests:[],teachers:{},me:null,sheetUrl:'',settings:{},extra:[],duty:[],messages:[],admin:null,users:[],permNames:{}};
@@ -473,7 +484,7 @@ const can=perm=>isAdmin()&&(!S.admin||S.admin.owner||(S.admin.perms||[]).include
 // كل زر إجراء في الإدارة والصلاحية التي يحتاجها: يُخفى الزر عمّن لا يملك الصلاحية (والخادم يرفض أيضاً)
 const ACT_PERM={qin:'att',editday:'att',saveday:'att',delday:'att',delrange:'att',
   approve:'req',rejectm:'req',dorej:'req',undo:'req',delreq:'req',
-  addt:'people',editt:'people',toggleact:'people',resetpin:'people',delt:'people',
+  addt:'people',editt:'people',toggleact:'people',resetpin:'people',setpin:'people',delt:'people',
   addshift:'shifts',editshift:'shifts',delshift:'shifts',assignshift:'shifts',bulkflag:'shifts',addhol:'shifts',delhol:'shifts',bulkopen:'att',bulkload:'att',bulkgo:'att',
   savedutyset:'duty',dutycell:'duty',dutydated:'duty',dutydel:'duty',saveextraset:'duty',saveextra:'duty',extradel:'duty',
   savemsgset:'msgs',sendmsg:'msgs',msgdel:'msgs',
@@ -794,6 +805,16 @@ async function guard(fn){
   finally{U.busy=false;clearTimeout(slow)}
 }
 // تنفيذ إجراء على الخادم ثم تحديث الحالة
+/* الإدارة تعيّن رمز دخول لأي فرد ثم ترسله له */
+function setPinDlg(id){const t=(S.teachers||{})[id]||{};const nm=t.name||'';
+  openModal('🔑 رمز دخول جديد — '+nm,`<p class="muted">اكتب رمزًا من 4 إلى 8 أرقام أو اضغط 🎲، ثم احفظ وأرسله له. يدخل الفرد باسمه وهذا الرمز.</p><div class="row" style="gap:6px"><input id="spPin" inputmode="numeric" dir="ltr" maxlength="8" style="flex:1"><button class="btn" id="spGen">🎲</button></div><div id="spOut"></div>`,`<button class="btn primary" id="spSave">حفظ</button><button class="btn" onclick="closeModal()">إغلاق</button>`);
+  $('#spGen').onclick=()=>{$('#spPin').value=String(Math.floor(1000+Math.random()*9000))};
+  $('#spSave').onclick=async()=>{const pin=String($('#spPin').value||'').replace(/[٠-٩]/g,d=>d.charCodeAt(0)-1632).trim();if(!/^\d{4,8}$/.test(pin)){toast('الرمز من 4 إلى 8 أرقام','bad');return}
+    const ok=await act('teacherSetPin',{id,pin},'تم حفظ الرمز');if(!ok)return;
+    const msg=`السلام عليكم ورحمة الله\nأ. ${nm}\nبيانات دخولك إلى «بصمة مجمع ابن تيمية»:\nالرابط: ${location.origin}/\nالاسم: ${nm}\nالرمز: ${pin}`;
+    $('#spOut').innerHTML=`<pre style="white-space:pre-wrap;background:#f5f9f8;border:1.5px dashed #0e6b5c;border-radius:10px;padding:10px;font:inherit;margin-top:10px">${esc(msg)}</pre><button class="btn" id="spCopy">📋 نسخ الرسالة</button>`;
+    $('#spCopy').onclick=()=>{try{navigator.clipboard.writeText(msg);toast('نُسخت','ok')}catch(e){}};$('#spSave').disabled=true};
+}
 async function act(action,payload,okMsg,afterOk){
   const ok=await guard(async()=>{const r=await call(action,payload);if(r.state)setState(r.state);if(okMsg)toast(typeof okMsg==='function'?okMsg(r):okMsg,'ok')});
   if(ok&&afterOk)afterOk();
@@ -1512,7 +1533,7 @@ function teachersScreen(){
   ${list.length?`<div class="card" style="padding:4px 14px">${list.map(t=>{const shs=personShifts(t.id);return `<div class="li" style="align-items:flex-start;flex-wrap:wrap"><div class="sp" style="min-width:200px"><div class="nm">${esc(t.name)}${t.active===false?' <span class="chip">موقوف</span>':''}</div>
     <div class="row" style="gap:6px;margin:4px 0"><span class="chip ${t.kind==='staff'?'warn':'pri'}">${kindLabel(t.kind)}</span>${shs.length?shs.map(sh=>`<span class="chip">${esc(sh.name)} ${t12(sh.start)} – ${t12(sh.end)}</span>`).join(''):'<span class="chip">بدون فترة</span>'}${t.role?`<span class="muted small">${esc(t.role)}</span>`:''}</div>
     <div class="small">${t.activated?'<span style="color:var(--ok)">الحساب مفعّل</span>':'<span class="muted">لم يفعّل حسابه بعد</span>'}</div></div>
-    <div class="row" style="gap:6px"><button class="btn sm" data-act="editt" data-id="${esc(t.id)}">تعديل</button>${t.activated?`<button class="btn sm" data-act="resetpin" data-id="${esc(t.id)}">إعادة ضبط الرمز</button>`:''}<button class="btn sm" data-act="toggleact" data-id="${esc(t.id)}">${t.active===false?'تفعيل':'إيقاف'}</button><button class="btn sm danger" data-act="delt" data-id="${esc(t.id)}">حذف</button></div></div>`}).join('')}</div>`:empty(all.length?'لا يوجد أفراد في هذا التصنيف.':'لم تضف أحداً بعد. اضغط «إضافة» وألصق الأسماء، كل اسم في سطر.')}
+    <div class="row" style="gap:6px"><button class="btn sm" data-act="editt" data-id="${esc(t.id)}">تعديل</button><button class="btn sm" data-act="setpin" data-id="${esc(t.id)}">🔑 رمز جديد</button>${t.activated?`<button class="btn sm" data-act="resetpin" data-id="${esc(t.id)}">إعادة ضبط الرمز</button>`:''}<button class="btn sm" data-act="toggleact" data-id="${esc(t.id)}">${t.active===false?'تفعيل':'إيقاف'}</button><button class="btn sm danger" data-act="delt" data-id="${esc(t.id)}">حذف</button></div></div>`}).join('')}</div>`:empty(all.length?'لا يوجد أفراد في هذا التصنيف.':'لم تضف أحداً بعد. اضغط «إضافة» وألصق الأسماء، كل اسم في سطر.')}
   <p class="muted small">يختار كل فرد اسمه عند أول دخول ويضع رمزه بنفسه. «إيقاف» يوقف احتسابه مع بقاء سجله، و«حذف» يزيله نهائياً.</p>`;
 }
 function addTeachersModal(){
@@ -2173,6 +2194,7 @@ const A={
   },
   install:()=>doInstall(),
   toggleact:d=>act('teacherActive',{id:d.id,active:S.teachers[d.id]?.active===false}),
+  setpin:d=>setPinDlg(d.id),
   resetpin:d=>{if(confirm('إعادة ضبط رمز هذا المعلم؟ سيُسجَّل خروجه ويضع رمزاً جديداً عند دخوله.'))act('teacherResetPin',{id:d.id},'تمت إعادة الضبط')},
   addhol:()=>{const f=$('#hd-d').value,t=$('#hd-t').value||f;if(!f){toast('حدد تاريخ البداية','bad');return}if(t<f){toast('«إلى تاريخ» يجب أن يكون بعد «من تاريخ»','bad');return}act('holAdd',{from:f,to:t,name:$('#hd-n').value.trim()},'تمت إضافة الإجازة')},
   delhol:d=>{const f=d.f||d.d,t=d.t||f;if(f!==t&&!confirm('حذف الإجازة من '+greg(f)+' إلى '+greg(t)+'؟'))return;act('holDel',{from:f,to:t})},

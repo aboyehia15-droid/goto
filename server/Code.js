@@ -188,6 +188,7 @@ const ADMIN_ACTIONS = {
   teacherEdit: ['people', 'تعديل بيانات فرد', function (s, p) { teacherEdit_(p); }],
   teacherActive: ['people', 'إيقاف/تفعيل فرد', function (s, p) { teacherActive_(p); }],
   teacherResetPin: ['people', 'إعادة ضبط رمز فرد', function (s, p) { teacherResetPin_(p); }],
+  teacherSetPin: ['people', 'تعيين رمز فرد', function (s, p) { teacherSetPin_(p); }],
   teacherDelete: ['people', 'حذف فرد', function (s, p) { return teacherDelete_(p); }],
   shiftSave: ['shifts', 'حفظ فترة', function (s, p) { shiftSave_(p); }],
   shiftDelete: ['shifts', 'حذف فترة', function (s, p) { shiftDelete_(p); }],
@@ -225,7 +226,7 @@ function describe_(a, p) {
       case 'teacherAdd': return (p.names || []).filter(Boolean).join('، ');
       case 'teacherEdit': return tNameOf_(p.id) + (S_(p.name) && S_(p.name) !== tNameOf_(p.id) ? ' ← ' + p.name : '');
       case 'teacherActive': return tNameOf_(p.id) + ' — ' + (p.active ? 'تفعيل' : 'إيقاف');
-      case 'teacherResetPin': case 'teacherDelete': return tNameOf_(p.id) + (p.purge ? ' مع حذف سجلاته' : '');
+      case 'teacherResetPin': case 'teacherSetPin': case 'teacherDelete': return tNameOf_(p.id) + (p.purge ? ' مع حذف سجلاته' : '');
       case 'shiftSave': return S_(p.name) + ' ' + S_(p.start) + '–' + S_(p.end) + (p.id ? ' (تعديل)' : ' (جديدة)');
       case 'shiftDelete': return shNameOf_(p.id);
       case 'shiftAssign': return shNameOf_(p.shiftId) + ' — ' + namesOf_(p.tids);
@@ -943,6 +944,12 @@ function teacherActive_(p) {
   const t = findTeacher_(S_(p.id));
   if (!t) fail_('الفرد غير موجود');
   setCells_('teachers', t.row, 4, [p.active ? 'نعم' : 'لا']);
+}
+function teacherSetPin_(p) { // الإدارة تعيّن رمز الدخول مباشرة
+  const t = findTeacher_(S_(p.id));
+  if (!t) fail_('الفرد غير موجود');
+  if (!validPin_(p.pin)) fail_('الرمز يجب أن يكون من 4 إلى 8 أرقام');
+  setCells_('teachers', t.row, 6, [hashPin_(String(p.pin))]);
 }
 function teacherResetPin_(p) {
   const t = findTeacher_(S_(p.id));

@@ -497,6 +497,12 @@ function saveUser_(r, me) {
     const o = {}, notes = [];
     const yn = function (b) { return b ? 'نعم' : 'لا'; };
     if (d.name && d.name !== u.name) { o.name = String(d.name).trim(); notes.push('الاسم'); }
+    if (d.username && String(d.username).trim() !== u.username) { // المدير يغيّر اسم الدخول
+      const un = String(d.username).trim();
+      if (!/^[A-Za-z0-9_.؀-ۿ-]{3,30}$/.test(un)) throw new Error('اسم الدخول من 3 إلى 30 حرفاً أو رقماً دون مسافات');
+      const ex = findUser_(un); if (ex && ex.id !== u.id) throw new Error('اسم الدخول مستخدم من قبل، اختر غيره');
+      o.username = un; notes.push('اسم الدخول: ' + un);
+    }
     PERMS.forEach(function (p) {
       if (p in perms && !!perms[p] !== !!u.perms[p]) { o[p] = yn(perms[p]); notes.push((perms[p] ? '+' : '-') + p); }
     });
