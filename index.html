@@ -411,22 +411,35 @@ function setActive(role){ActiveRole=role;Sess=role?Slots[role]:null;if(role)Stor
 /* ---------- الاتصال بالخادم ---------- */
 const API_URL=/^https:\/\/script\.google\.com\//.test(String(window.API_URL||'').trim())?String(window.API_URL).trim():'';
 const PWA=!!API_URL&&!(window.google&&window.google.script);
-function call(action,payload){
+// الاتصال بالخادم: مهلة محددة حتى لا يعلق التطبيق، وإعادة محاولة تلقائية واحدة للعمليات الآمنة (الدخول وجلب البيانات)
+const CALL_SAFE={state:1,list:1,ver:1,login:1,nameLogin:1,adminLogin:1,pushKey:1,audit:1,adminList:1};
+function call(action,payload,_retry){
   const pl=Object.assign({},payload||{});if(Sess&&Sess.token)pl.token=Sess.token;
   const req={action,payload:pl};
   const bad=r=>{const e=new Error((r&&r.error)||'حدث خطأ');e.auth=!!(r&&r.auth);return e};
-  if(window.google&&google.script&&google.script.run){
-    return new Promise((res,rej)=>{
-      google.script.run
-        .withSuccessHandler(r=>{if(r&&r.ok)res(r);else rej(bad(r))})
-        .withFailureHandler(()=>rej(new Error('تعذّر الاتصال بالخادم. تحقق من الإنترنت.')))
-        .api(req);
-    });
-  }
-  if(!API_URL)return Promise.reject(new Error('لم يُضبط رابط الخادم. عدّل ملف config.js.'));
-  return fetch(API_URL,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(req),redirect:'follow'})
-    .then(r=>r.json().catch(()=>{throw new Error('استجابة غير صحيحة من الخادم. تأكد من الرابط ومن أن الوصول «أي شخص».')}),()=>{throw new Error('تعذّر الاتصال بالخادم. تحقق من الإنترنت.')})
-    .then(r=>{if(r&&r.ok)return r;throw bad(r)});
+  const netErr=(m,t)=>{const e=new Error(m);e.net=true;e.timeout=!!t;return e};
+  const ms=_retry?35000:(action==='state'?25000:18000);
+  const once=()=>{
+    if(window.google&&google.script&&google.script.run){
+      return new Promise((res,rej)=>{
+        let done=false;const tm=setTimeout(()=>{if(!done){done=true;rej(netErr('الخادم يتأخر في الرد.',1))}},ms);
+        google.script.run
+          .withSuccessHandler(r=>{if(done)return;done=true;clearTimeout(tm);if(r&&r.ok)res(r);else rej(bad(r))})
+          .withFailureHandler(()=>{if(done)return;done=true;clearTimeout(tm);rej(netErr('تعذّر الاتصال بالخادم. تحقق من الإنترنت.'))})
+          .api(req);
+      });
+    }
+    if(!API_URL)return Promise.reject(new Error('لم يُضبط رابط الخادم. عدّل ملف config.js.'));
+    const ac=window.AbortController?new AbortController():null;const tm=setTimeout(()=>{try{ac&&ac.abort()}catch(e){}},ms);
+    return fetch(API_URL,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(req),redirect:'follow',signal:ac?ac.signal:undefined})
+      .then(r=>r.json().catch(()=>{throw new Error('استجابة غير صحيحة من الخادم. تأكد من الرابط ومن أن الوصول «أي شخص».')}),e=>{throw netErr(e&&e.name==='AbortError'?'الخادم يتأخر في الرد.':'تعذّر الاتصال بالخادم. تحقق من الإنترنت.',e&&e.name==='AbortError')})
+      .then(r=>{clearTimeout(tm);if(r&&r.ok)return r;throw bad(r)},e=>{clearTimeout(tm);throw e});
+  };
+  return once().catch(e=>{
+    if(e&&e.net&&!_retry&&CALL_SAFE[action]){U.slowNote=true;return call(action,payload,1)}
+    if(e&&e.net)e.message=e.timeout?'الخادم يتأخر في الرد الآن. أعد المحاولة بعد قليل.':e.message;
+    throw e;
+  });
 }
 
 /* ---------- الحالة ---------- */
@@ -464,7 +477,7 @@ const ACT_PERM={qin:'att',editday:'att',saveday:'att',delday:'att',delrange:'att
   addshift:'shifts',editshift:'shifts',delshift:'shifts',assignshift:'shifts',bulkflag:'shifts',addhol:'shifts',delhol:'shifts',bulkopen:'att',bulkload:'att',bulkgo:'att',
   savedutyset:'duty',dutycell:'duty',dutydated:'duty',dutydel:'duty',saveextraset:'duty',saveextra:'duty',extradel:'duty',
   savemsgset:'msgs',sendmsg:'msgs',msgdel:'msgs',
-  savebehavior:'settings',savepush:'settings',savelocation:'settings',saveremind:'settings',resolvemap:'settings',
+  savebehavior:'settings',savewin:'settings',savepush:'settings',savelocation:'settings',saveremind:'settings',resolvemap:'settings',
   newuser:'owner',edituser:'owner',deluser:'owner',saveowner:'owner'};
 function applyPerms(root){
   if(!isAdmin()||isOwner())return;
@@ -561,6 +574,7 @@ function periodLiveState(tid,p){
 // من لديه أكثر من فترة: لا يُقبل تسجيل حضور (أو عودة) فترته إلا ضمن وقتها المحدد (±MULTI_EARLY/MULTI_LATE دقيقة). الانصراف غير مقيّد بهذا.
 const MULTI_EARLY=15,MULTI_LATE=30;
 function strictWindowBlocked(tid,sh){
+  if(winOn())return null;
   if(!sh||shiftsOn(tid,today()).length<=1)return null;
   const now=mins(nowHM()),lo=mins(sh.start)-MULTI_EARLY,hi=mins(sh.end)+MULTI_LATE;
   return (now<lo||now>hi)?true:null;
@@ -716,9 +730,10 @@ async function switchAccount(role){
 }
 async function guard(fn){
   if(U.busy)return false;U.busy=true;
+  const slow=setTimeout(()=>{if(U.busy)toast('الاتصال بطيء قليلاً… ما زلنا نحاول')},6000);
   try{await fn();return true}
   catch(e){if(e&&e.auth&&Sess)logout('انتهت الجلسة. سجّل الدخول من جديد.');else toast((e&&e.message)||'حدث خطأ','bad');return false}
-  finally{U.busy=false}
+  finally{U.busy=false;clearTimeout(slow)}
 }
 // تنفيذ إجراء على الخادم ثم تحديث الحالة
 async function act(action,payload,okMsg,afterOk){
@@ -850,9 +865,24 @@ function kindForSid(tid,sid){
   if(!p)return 'in';
   return periodLiveState(tid,p)==='open'?'out':'in';
 }
-function kindForSid(tid,sid){
-  const p=periodsOf(tid,today()).find(x=>x.sid===sid);
-  return (p&&p.rec&&p.rec.i&&!p.rec.o)?'out':'in';
+// حدود فترة السماح بالتوقيع (من إعدادات الإدارة)
+const winOn=()=>!!(S.settings&&S.settings.win&&S.settings.win.on);
+function signWinMsg(sh,kind,hm){
+  const w=S.settings.win;if(!w||!w.on||!sh)return '';
+  const t=mins(hm),at=mins(kind==='in'?sh.start:sh.end),lo=kind==='in'?w.ib:w.ob,hi=kind==='in'?w.ia:w.oa;
+  const fm=m=>{m=((m%1440)+1440)%1440;return t12(String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0'))};
+  const what=kind==='in'?'الحضور':'الانصراف';
+  if(lo!=null&&t<at-lo)return `لم يحن وقت تسجيل ${what} لفترة «${sh.name}». يبدأ التوقيع الساعة ${fm(at-lo)}.`;
+  if(hi!=null&&t>at+hi)return `انتهى وقت تسجيل ${what} لفترة «${sh.name}» الساعة ${fm(at+hi)}. راجع الإدارة.`;
+  return '';
+}
+function signWinText(sh,kind){
+  const w=S.settings.win;if(!w||!w.on||!sh)return '';
+  const at=mins(kind==='in'?sh.start:sh.end),lo=kind==='in'?w.ib:w.ob,hi=kind==='in'?w.ia:w.oa;
+  const fm=m=>{m=((m%1440)+1440)%1440;return t12(String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0'))};
+  const what=kind==='in'?'الحضور':'الانصراف';
+  if(lo==null&&hi==null)return '';
+  return `توقيع ${what} متاح ${lo!=null?'من '+fm(at-lo):''}${lo!=null&&hi!=null?' ':''}${hi!=null?'حتى '+fm(at+hi):''}`;
 }
 const OFF_EARLY=60,OFF_LATE=120; // دقائق التسامح قبل بداية الفترة وبعد نهايتها قبل ظهور تنبيه الوقت غير المعتاد
 function offShiftWarn(sh){
@@ -1081,6 +1111,7 @@ function punchScreen(){
     ${ext?`<div class="chip pri">${offDay(T)?'لديك تكليف بالدوام اليوم':'لديك فترة إضافية اليوم'}</div>`:''}
     ${teacherTopNotes(tid,T)}
     <div class="clock" id="clock" aria-hidden="true"></div>
+    ${(()=>{if(!winOn()||!sg.p||!sg.p.sh||(state!=='in'&&state!=='out'))return '';const t=signWinText({id:sg.p.sid,...sg.p.sh},state);return t?`<div class="muted small" style="margin:-4px 0 8px">${t}</div>`:''})()}
     <button class="punch ${state}${U.busy?' busy':''}" data-act="punch" data-sid="${esc(sg.p?sg.p.sid:'')}" ${state==='done'||state==='off'||state==='blocked'?'disabled':''} aria-label="${lbl}${subName?': '+esc(subName):''}">${state==='done'?ic('check'):ic('finger')}<span>${lbl}</span>${subName?`<span class="sub">${esc(subName)}</span>`:''}</button>
     ${multi?`<div class="card plist"><h3>فترات اليوم</h3>${ps.map(p=>{
       const legs=p.rec?legsOf(p.rec):[];
@@ -1144,6 +1175,12 @@ async function doPunch(sid,manualTime){
   if(!worksOn(Sess.tid,T)){toast('اليوم ليس يوم دوام لك','bad');return}
   const sh=sid&&S.shifts[sid]?{id:sid,...S.shifts[sid]}:null;
   const kind=kindForSid(Sess.tid,sid);
+  if(sh&&winOn()){
+    const pp=periodsOf(Sess.tid,T).find(x=>x.sid===sid),isReturn=kind==='in'&&pp&&pp.rec&&pp.rec.i;
+    const hasLeave=excuses(Sess.tid,T).some(x=>x.type==='leave'&&overlaps(x,sh));
+    const msg=isReturn||(kind==='out'&&hasLeave)?'':signWinMsg(sh,kind,manualTime||nowHM());
+    if(msg){toast(msg,'bad');return}
+  }
   if(!manualTime){
     if(sh&&kind==='in'&&strictWindowBlocked(Sess.tid,sh)){
       toast(`فترة "${sh.name}" من ${t12(sh.start)} إلى ${t12(sh.end)}. لا يمكن تسجيل الحضور فيها الآن.`,'bad');
@@ -1178,6 +1215,7 @@ async function doPunch(sid,manualTime){
   }catch(e){
     undo();
     if(e&&e.auth&&Sess){logout('انتهت الجلسة. سجّل الدخول من جديد.');return}
+    if(e&&e.net){toast('لم يصل تأكيد الخادم بعد. جارٍ التحقق من تسجيلك…','bad');setTimeout(()=>{loadState().catch(()=>{})},1500);return}
     toast('لم يُسجَّل: '+((e&&e.message)||'حدث خطأ'),'bad');
     try{beepAlert()}catch(x){}
   }finally{U.punching=false;document.body.classList.remove('syncing');render()}
@@ -1608,6 +1646,12 @@ function settingsScreen(){
     <label class="switch"><input type="checkbox" id="tg-remind" ${remindersOn?'checked':''}><span><b>تذكير الحضور والانصراف بالصوت</b><br><span class="muted small">يظهر تذكير صوتي ونصي للفرد إن حان وقت فترته ولم يسجّل، أو انتهت ولم ينصرف. يعمل ما دام التطبيق مفتوحاً على جواله.</span></span></label>
     <label class="switch"><input type="checkbox" id="tg-manual" ${st.manualAll!==false?'checked':''}><span><b>إظهار التسجيل اليدوي للجميع ولكل الفترات</b><br><span class="muted small">يظهر زر «وقت يدوي» لكل معلم وموظف في كل فترة، ليسجّل وقت حضوره أو انصرافه إن نسي التوقيع، ضمن حدود الفترة ودون تجاوز الوقت الحالي. ويظهر للإدارة أنه تسجيل يدوي في الكشف وسجل التعديلات. عند الإيقاف يظهر فقط للفترات المفعّل فيها من «الفترات».</span></span></label>
     <button class="btn primary" data-act="savebehavior">حفظ</button></div>
+  <div class="card"><h3>حدود فترة السماح بالتوقيع</h3>
+    <p class="muted small" style="margin-top:0">تحدد متى يُسمح بتوقيع الحضور والانصراف حول مواعيد كل فترة. مثال: فترة تبدأ 7:00 ص، والسماح قبلها 30 دقيقة وبعدها 60 دقيقة، فيُقبل توقيع الحضور من 6:30 ص حتى 8:00 ص فقط. اترك الخانة فارغة لتكون بلا حد. لا تُطبَّق على العودة بعد الاستئذان، ولا على الانصراف لمن لديه استئذان معتمد، ولا على تعديلات الإدارة.</p>
+    <label class="switch"><input type="checkbox" id="wn-on" ${st.win&&st.win.on?'checked':''}><span><b>تفعيل حدود فترة السماح</b><br><span class="muted small">عند الإيقاف يبقى التوقيع كما كان سابقاً.</span></span></label>
+    <div class="pair"><div class="field"><label for="wn-ib">الحضور: قبل بداية الفترة بـ (دقيقة)</label><input type="number" min="0" max="720" id="wn-ib" value="${st.win&&st.win.ib!=null?st.win.ib:''}" placeholder="بلا حد"></div><div class="field"><label for="wn-ia">الحضور: حتى بعد بداية الفترة بـ (دقيقة)</label><input type="number" min="0" max="720" id="wn-ia" value="${st.win&&st.win.ia!=null?st.win.ia:''}" placeholder="بلا حد"></div></div>
+    <div class="pair"><div class="field"><label for="wn-ob">الانصراف: قبل نهاية الفترة بـ (دقيقة)</label><input type="number" min="0" max="720" id="wn-ob" value="${st.win&&st.win.ob!=null?st.win.ob:''}" placeholder="بلا حد"></div><div class="field"><label for="wn-oa">الانصراف: حتى بعد نهاية الفترة بـ (دقيقة)</label><input type="number" min="0" max="720" id="wn-oa" value="${st.win&&st.win.oa!=null?st.win.oa:''}" placeholder="بلا حد"></div></div>
+    <button class="btn primary" data-act="savewin">حفظ</button></div>
   <div class="card"><h3>موقع العمل</h3><p class="muted small" style="margin-top:0">يُستخدم لتقييد التوقيع بنطاق موقع العمل للفترات التي تفعّل ذلك أعلاه. النطاق الحالي: ${st.workRadius||'—'} متر حول الإحداثيات ${st.workLat||'—'}, ${st.workLng||'—'}.</p>
     <div class="row" style="align-items:flex-end;margin-bottom:8px"><div class="field sp" style="margin:0;min-width:200px"><label for="ml-link">رابط خرائط جوجل (اختياري)</label><input type="text" id="ml-link" placeholder="الصق رابط خرائط جوجل هنا"></div><button class="btn sm" data-act="resolvemap">استخراج الإحداثيات</button></div>
     <div class="pair"><div class="field"><label for="ml-lat">خط العرض (Latitude)</label><input type="text" id="ml-lat" value="${esc(st.workLat||'')}"></div><div class="field"><label for="ml-lng">خط الطول (Longitude)</label><input type="text" id="ml-lng" value="${esc(st.workLng||'')}"></div></div>
@@ -2050,6 +2094,7 @@ const A={
     act('msgSend',{text,tids:t,from:$('#ms-d').value},r=>`تم إرسال ${r.sent} ${r.sent>1?'رسائل':'رسالة'}`)},
   msgdel:d=>{if(confirm('حذف هذه الرسالة؟ ستختفي من صفحة المستلم أيضاً.'))act('msgDelete',{id:d.id},'تم الحذف')},
   msgread:d=>act('msgRead',{id:d.id},'شكراً، تم تأكيد الاطلاع'),
+  savewin:()=>{const v=id=>$(id).value.trim(),p={winEnabled:$('#wn-on').checked,winInBefore:v('#wn-ib'),winInAfter:v('#wn-ia'),winOutBefore:v('#wn-ob'),winOutAfter:v('#wn-oa')};for(const k of ['winInBefore','winInAfter','winOutBefore','winOutAfter']){const x=p[k];if(x!==''&&(!/^\d+$/.test(x)||+x>720)){toast('أدخل عدد دقائق بين 0 و720، أو اتركها فارغة','bad');return}}act('settingsSave',p,'تم حفظ حدود فترة السماح')},
   savebehavior:()=>act('settingsSave',{autoAbsentEnabled:$('#tg-absent').checked,remindersEnabled:$('#tg-remind').checked,manualAll:$('#tg-manual').checked},'تم الحفظ'),
   delshift:d=>{if(confirm('حذف هذه الفترة؟'))act('shiftDelete',{id:d.id},'تم حذف الفترة')},
   assignshift:d=>assignModal(d.id),

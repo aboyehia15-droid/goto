@@ -107,6 +107,7 @@ function setup() {
     dutyStartText: 'تذكير: لديك مناوبة استقبال الطلاب اليوم في {الفترة} الساعة {الوقت}',
     dutyEndText: 'تذكير: لديك مناوبة انصراف الطلاب اليوم في {الفترة} الساعة {الوقت}',
     messagesEnabled: 'نعم', msgNotifyEnabled: 'نعم', manualAll: 'نعم', ownerName: 'المدير العام',
+    winEnabled: 'لا', winInBefore: '60', winInAfter: '120', winOutBefore: '30', winOutAfter: '120',
     pushEnabled: 'نعم', pushAdminReq: 'نعم', pushInLead: '10'
   };
   Object.keys(defs).forEach(function (k) { if (!getSetting_(k)) setSetting_(k, defs[k]); });
@@ -481,7 +482,15 @@ function settingsSave_(p) {
     if (isNaN(pl) || pl < 0 || pl > 120) fail_('وقت التذكير قبل الحضور يجب أن يكون بين 0 و120 دقيقة');
     setSetting_('pushInLead', String(pl));
   }
-  ['extraEnabled', 'dutyEnabled', 'dutyReminderEnabled', 'messagesEnabled', 'msgNotifyEnabled', 'manualAll', 'pushEnabled', 'pushAdminReq'].forEach(function (k) {
+  ['winInBefore', 'winInAfter', 'winOutBefore', 'winOutAfter'].forEach(function (k) {
+    if (p[k] === undefined) return;
+    const v = S_(p[k]);
+    if (v === '') { setSetting_(k, ''); return; }
+    const n = parseInt(v, 10);
+    if (isNaN(n) || n < 0 || n > 720) fail_('حدود فترة السماح يجب أن تكون بين 0 و720 دقيقة، أو فارغة بلا حد');
+    setSetting_(k, String(n));
+  });
+  ['extraEnabled', 'dutyEnabled', 'dutyReminderEnabled', 'messagesEnabled', 'msgNotifyEnabled', 'manualAll', 'pushEnabled', 'pushAdminReq', 'winEnabled'].forEach(function (k) {
     if (p[k] !== undefined) setSetting_(k, p[k] ? 'نعم' : 'لا');
   });
   if (p.dutyReminderMinutes !== undefined) {
@@ -1044,7 +1053,14 @@ function punch_(s, method, shiftId, loc, manualTime) {
   checkLocation_(sh, loc);
   if (manualTime) { manualTimeAllowed_(sh, S_(manualTime), hm); hm = S_(manualTime); }
   // من لديه أكثر من فترة: لا يُقبل تسجيل حضور (أو عودة) فترته إلا ضمن وقتها المحدد، ولا يُطبَّق هذا على الانصراف
-  const strict = shifts.length > 1 && sh;
+  // حدود فترة السماح بالتوقيع (من الإعدادات): تُطبَّق على كل الفترات بدل النافذة الصارمة
+  const win = signWin_();
+  const winCheck = function (kind) {
+    if (!win.on || !sh) return;
+    const msg = signWinMsg_(win, sh, kind, hm);
+    if (msg) fail_(msg);
+  };
+  const strict = !win.on && shifts.length > 1 && sh;
   const checkWindow = function () {
     if (!strict) return;
     const now2 = minsOf_(hm), lo = minsOf_(sh.start) - MULTI_EARLY, hi = minsOf_(sh.end) + MULTI_LATE;
@@ -1056,6 +1072,7 @@ function punch_(s, method, shiftId, loc, manualTime) {
   const tag = { kind: null, hm: hm, shiftName: sh ? sh.name : '' };
   if (i < 0) {
     checkWindow();
+    winCheck('in');
     appendRow_('attendance', [s.id, s.name, date, day, hm, '', realIso, '', m + (manualTime ? ' (يدوي)' : ''), '', ''].concat(sc, [sid]));
     tag.kind = 'in';
     return tag;
@@ -1068,6 +1085,8 @@ function punch_(s, method, shiftId, loc, manualTime) {
     // فترة مفتوحة: الانصراف مسموح في أي وقت (لا يخضع للنافذة الصارمة)
     const lastInAt = inAtL.length ? new Date(inAtL[inAtL.length - 1]).getTime() : 0;
     if (lastInAt && now.getTime() - lastInAt < MIN_OUT_GAP_MS) fail_('تم تسجيل حضورك قبل قليل. انتظر دقيقتين ثم سجّل الانصراف.');
+    // الانصراف خارج الحدود مسموح فقط لمن لديه استئذان معتمد اليوم لهذه الفترة
+    if (win.on && sh && !approvedLeaveCount_(s.id, date, sh)) winCheck('out');
     outL.push(hm); outAtL.push(realIso);
     setCells_('attendance', row, 6, [outL.join(',')]);
     setCells_('attendance', row, 8, [outAtL.join(',')]);
@@ -1084,6 +1103,7 @@ function punch_(s, method, shiftId, loc, manualTime) {
     if (lastOutAt && now.getTime() - lastOutAt < MIN_OUT_GAP_MS) fail_('تم تسجيل انصرافك قبل قليل. انتظر دقيقتين ثم سجّل العودة.');
   }
   checkWindow();
+  if (!inL.length) winCheck('in');
   inL.push(hm); inAtL.push(realIso);
   setCells_('attendance', row, 5, [inL.join(',')]);
   setCells_('attendance', row, 7, [inAtL.join(',')]);
@@ -1091,6 +1111,19 @@ function punch_(s, method, shiftId, loc, manualTime) {
   fixSnap();
   tag.kind = 'in';
   return tag;
+}
+function signWin_() {
+  const g = function (k) { const v = S_(getSetting_(k)); return v === '' ? null : parseInt(v, 10); };
+  return { on: on_('winEnabled'), ib: g('winInBefore'), ia: g('winInAfter'), ob: g('winOutBefore'), oa: g('winOutAfter') };
+}
+function signWinMsg_(w, sh, kind, hm) {
+  const t = minsOf_(hm), at = minsOf_(kind === 'in' ? sh.start : sh.end);
+  const lo = (kind === 'in' ? w.ib : w.ob), hi = (kind === 'in' ? w.ia : w.oa);
+  const fm = function (m) { m = ((m % 1440) + 1440) % 1440; return t12_(('0' + Math.floor(m / 60)).slice(-2) + ':' + ('0' + (m % 60)).slice(-2)); };
+  const what = kind === 'in' ? 'الحضور' : 'الانصراف';
+  if (lo != null && t < at - lo) return 'لم يحن وقت تسجيل ' + what + ' لفترة «' + sh.name + '». يبدأ التوقيع الساعة ' + fm(at - lo) + '.';
+  if (hi != null && t > at + hi) return 'انتهى وقت تسجيل ' + what + ' لفترة «' + sh.name + '» الساعة ' + fm(at + hi) + '. راجع الإدارة.';
+  return '';
 }
 // تعديل الإدارة ليوم: قائمة فترات، كل فترة {sid, in, out}. إن تُركت الخانتان فارغتين يُحذف سجل تلك الفترة.
 function dayEdit_(p, s) {
@@ -1331,7 +1364,7 @@ function state_(s) {
     settings: { workLat: getSetting_('workLat'), workLng: getSetting_('workLng'), workRadius: getSetting_('workRadius'), remindInText: getSetting_('remindInText'), remindOutText: getSetting_('remindOutText'), autoAbsentEnabled: getSetting_('autoAbsentEnabled') !== 'لا', remindersEnabled: getSetting_('remindersEnabled') !== 'لا',
       extraEnabled: on_('extraEnabled'), dutyEnabled: on_('dutyEnabled'), dutyReminderEnabled: on_('dutyReminderEnabled'),
       dutyReminderMinutes: parseInt(getSetting_('dutyReminderMinutes'), 10) || 0, dutyStartText: getSetting_('dutyStartText'), dutyEndText: getSetting_('dutyEndText'),
-      messagesEnabled: on_('messagesEnabled'), msgNotifyEnabled: on_('msgNotifyEnabled'), manualAll: on_('manualAll'), ownerName: ownerName_(),
+      messagesEnabled: on_('messagesEnabled'), msgNotifyEnabled: on_('msgNotifyEnabled'), manualAll: on_('manualAll'), ownerName: ownerName_(), win: signWin_(),
       pushEnabled: on_('pushEnabled'), pushAdminReq: on_('pushAdminReq'), pushInLead: parseInt(getSetting_('pushInLead'), 10) || 0 } };
   const mine = function (x) { return s.role === 'admin' || x.tid === s.id; };
   st.extra = allExtra_().filter(mine).map(function (x) { return { id: x.id, date: x.date, sid: x.sid, tid: x.tid, note: x.note }; });
@@ -1627,7 +1660,23 @@ function pushTest_(s, p) {
 }
 
 // ---------- المؤقت: يعمل كل 5 دقائق ويرسل التذكيرات المستحقة ----------
+// إبقاء نسخة الخادم جاهزة في الذاكرة المؤقتة حتى لا ينتظر أي مستخدم جلبها من GitHub
+function warmLoader_() {
+  try {
+    if (typeof getFile_ !== 'function') return;
+    const c = CacheService.getScriptCache();
+    [['Code.js', function (x) { return x.indexOf('/*CORE-END*/') > 0 && (typeof compile_ !== 'function' || compile_(x) !== null); }],
+     ['Index.html', function (x) { return x.indexOf('</html>') > 0 && x.indexOf('google.script') > 0; }]].forEach(function (f) {
+      const m = c.get('core_v_' + f[0]);
+      const age = m ? (Date.now() - new Date(m.split('|')[1]).getTime()) / 1000 : 1e9;
+      if (age < 280) return;
+      c.remove('core_v_' + f[0]);
+      getFile_(f[0], f[1]);
+    });
+  } catch (e) { console.warn('warm: ' + e); }
+}
 function pushTick() {
+  warmLoader_();
   resetMemo_();
   PUSH_EPH = null;
   const now = new Date(), hm = Utilities.formatDate(now, TZ, 'HH:mm'), date = Utilities.formatDate(now, TZ, 'yyyy-MM-dd');
