@@ -26,7 +26,7 @@ const DAY_NAMES = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأر
 // أوراق الجدول. يمكنك تغيير عناوين الأعمدة بحرية، لكن لا تغيّر ترتيبها.
 const SH = {
   teachers: { name: 'المعلمون', cols: ['المعرّف', 'الاسم', 'المادة أو الوظيفة', 'فعّال', 'الترتيب', 'رمز الدخول (مشفّر)', 'النوع', 'معرّف الفترات (مفصولة بفاصلة)'] },
-  shifts: { name: 'الفترات', cols: ['المعرّف', 'اسم الفترة', 'بداية الدوام', 'نهاية الدوام', 'سماح (دقائق)', 'يتطلب الموقع', 'يسمح بالتسجيل اليدوي', 'بداية المناوبة', 'نهاية المناوبة (انصراف آخر طالب)'] },
+  shifts: { name: 'الفترات', cols: ['المعرّف', 'اسم الفترة', 'بداية الدوام', 'نهاية الدوام', 'سماح (دقائق)', 'يتطلب الموقع', 'يسمح بالتسجيل اليدوي', 'بداية المناوبة', 'نهاية المناوبة (انصراف آخر طالب)', 'مرتبطة بالصلاة'] },
   attendance: { name: 'الحضور', cols: ['معرّف الفرد', 'الاسم', 'التاريخ', 'اليوم', 'الحضور', 'الانصراف', 'وقت تسجيل الحضور', 'وقت تسجيل الانصراف', 'الطريقة', 'تعديل الإدارة', 'ملاحظة', 'الفترة', 'بداية الفترة', 'نهاية الفترة', 'سماح (دقائق)', 'معرّف الفترة', 'عُدّل بواسطة', 'وقت التعديل'] },
   requests: { name: 'الطلبات', cols: ['المعرّف', 'معرّف الفرد', 'الاسم', 'النوع', 'من تاريخ', 'إلى تاريخ', 'من ساعة', 'إلى ساعة', 'السبب', 'وقت الطلب', 'الحالة', 'ملاحظة الإدارة', 'وقت القرار', 'القرار بواسطة'] },
   holidays: { name: 'الإجازات', cols: ['التاريخ', 'الاسم'] },
@@ -107,6 +107,7 @@ function setup() {
     dutyStartText: 'تذكير: لديك مناوبة استقبال الطلاب اليوم في {الفترة} الساعة {الوقت}',
     dutyEndText: 'تذكير: لديك مناوبة انصراف الطلاب اليوم في {الفترة} الساعة {الوقت}',
     messagesEnabled: 'نعم', msgNotifyEnabled: 'نعم', manualAll: 'نعم', ownerName: 'المدير العام',
+    prayerAdj: '0,0,0,0',
     winEnabled: 'لا', winInBefore: '60', winInAfter: '120', winOutBefore: '30', winOutAfter: '120',
     pushEnabled: 'نعم', pushAdminReq: 'نعم', pushInLead: '10'
   };
@@ -482,6 +483,11 @@ function settingsSave_(p) {
     if (isNaN(pl) || pl < 0 || pl > 120) fail_('وقت التذكير قبل الحضور يجب أن يكون بين 0 و120 دقيقة');
     setSetting_('pushInLead', String(pl));
   }
+  if (p.prayerAdj !== undefined) {
+    const v = String(p.prayerAdj).split(',').map(function (x) { return parseInt(x, 10) || 0; });
+    if (v.length !== 4 || v.some(function (x) { return x < -30 || x > 30; })) fail_('تعديل مواقيت الصلاة يجب أن يكون بين -30 و30 دقيقة');
+    setSetting_('prayerAdj', v.join(','));
+  }
   ['winInBefore', 'winInAfter', 'winOutBefore', 'winOutAfter'].forEach(function (k) {
     if (p[k] === undefined) return;
     const v = S_(p[k]);
@@ -690,7 +696,7 @@ function shiftFromRow_(r, i) {
   const g = parseInt(S_(r[4]), 10);
   const st = T_(r[2]), en = T_(r[3]);
   // موعد المناوبة: بداية مناوبة الاستقبال، ونهاية مناوبة الانصراف (مع انصراف آخر طالب). الافتراضي = بداية ونهاية الدوام
-  return { row: i + 2, id: S_(r[0]), name: S_(r[1]), start: st, end: en, grace: isNaN(g) ? 0 : g, reqLoc: S_(r[5]) === 'نعم', manual: S_(r[6]) === 'نعم', ds: T_(r[7]), de: T_(r[8]), dStart: T_(r[7]) || st, dEnd: T_(r[8]) || en };
+  return { row: i + 2, id: S_(r[0]), name: S_(r[1]), start: st, end: en, grace: isNaN(g) ? 0 : g, reqLoc: S_(r[5]) === 'نعم', manual: S_(r[6]) === 'نعم', ds: T_(r[7]), de: T_(r[8]), dStart: T_(r[7]) || st, dEnd: T_(r[8]) || en, prayer: PRAYER_NAMES[S_(r[9])] ? S_(r[9]) : '' };
 }
 function allShifts_() { return rows_('shifts').map(shiftFromRow_).filter(function (x) { return x.id && x.start && x.end; }); }
 function findShift_(id) {
@@ -700,7 +706,10 @@ function findShift_(id) {
   return null;
 }
 function shiftSave_(p) {
-  const name = clip_(p.name, 60), start = S_(p.start), end = S_(p.end);
+  const prayer = PRAYER_NAMES[S_(p.prayer)] ? S_(p.prayer) : '';
+  let start = S_(p.start), end = S_(p.end);
+  if (prayer) { const w = prayerWindow_(prayer, prayerTimesOn_(todayStr_())); start = w.start; end = w.end; }
+  const name = clip_(p.name, 60);
   if (!name) fail_('اسم الفترة مطلوب');
   if (!isTime_(start) || !isTime_(end)) fail_('وقت غير صحيح');
   if (end <= start) fail_('نهاية الدوام يجب أن تكون بعد بدايته (لا تدعم الفترات الليلية التي تعبر منتصف الليل)');
@@ -713,14 +722,15 @@ function shiftSave_(p) {
   if (ds && de && de <= ds) fail_('نهاية المناوبة يجب أن تكون بعد بدايتها');
   if (de && de < start) fail_('نهاية مناوبة الانصراف يجب أن تكون بعد بداية الدوام');
   // عناوين العمودين الجديدين في الجداول القديمة
-  const hd = sheet_('shifts').getRange(1, 8, 1, 2);
-  if (!S_(hd.getValues()[0][0])) hd.setValues([[SH.shifts.cols[7], SH.shifts.cols[8]]]).setFontWeight('bold');
+  const hd = sheet_('shifts').getRange(1, 8, 1, 3);
+  const hv = hd.getValues()[0];
+  if (!S_(hv[0]) || !S_(hv[2])) hd.setValues([[SH.shifts.cols[7], SH.shifts.cols[8], SH.shifts.cols[9]]]).setFontWeight('bold');
   if (p.id) {
     const x = findShift_(S_(p.id));
     if (!x) fail_('الفترة غير موجودة');
-    setCells_('shifts', x.row, 2, [name, start, end, String(grace), reqLoc, manual, ds, de]);
+    setCells_('shifts', x.row, 2, [name, start, end, String(grace), reqLoc, manual, ds, de, prayer]);
   } else {
-    appendRow_('shifts', [rid_('s'), name, start, end, String(grace), reqLoc, manual, ds, de]);
+    appendRow_('shifts', [rid_('s'), name, start, end, String(grace), reqLoc, manual, ds, de, prayer]);
   }
 }
 function shiftSetFlagAll_(p) {
@@ -969,8 +979,9 @@ function attFind_(rs, tid, date, sid, sh) {
   }
   return -1;
 }
-function shiftsOf_(ids) {
+function shiftsOf_(ids, date) {
   return allShifts_().filter(function (x) { return ids.indexOf(x.id) >= 0; })
+    .map(function (x) { return date ? effShift_(x, date) : x; })
     .sort(function (a, b) { return a.start < b.start ? -1 : a.start > b.start ? 1 : 0; });
 }
 function holidayOn_(date) {
@@ -1042,7 +1053,7 @@ function punch_(s, method, shiftId, loc, manualTime) {
   const offDay = !isWorkday_(date) || !!holidayOn_(date);
   if (offDay && !extraIds.length) fail_(isWorkday_(date) ? 'اليوم إجازة رسمية' : 'اليوم خارج أيام الدوام (الأحد إلى الخميس)');
   const baseIds = offDay ? [] : (s.shiftIds || []);
-  const shifts = shiftsOf_(baseIds.concat(extraIds.filter(function (x) { return x && baseIds.indexOf(x) < 0; })));
+  const shifts = shiftsOf_(baseIds.concat(extraIds.filter(function (x) { return x && baseIds.indexOf(x) < 0; })), date);
   const rs = rows_('attendance');
   let sid = '', sh = null;
   if (shifts.length) {
@@ -1055,12 +1066,15 @@ function punch_(s, method, shiftId, loc, manualTime) {
   // من لديه أكثر من فترة: لا يُقبل تسجيل حضور (أو عودة) فترته إلا ضمن وقتها المحدد، ولا يُطبَّق هذا على الانصراف
   // حدود فترة السماح بالتوقيع (من الإعدادات): تُطبَّق على كل الفترات بدل النافذة الصارمة
   const win = signWin_();
+  // الفترات المرتبطة بالصلاة: التوقيع (حضوراً وانصرافاً) من الأذان إلى الأذان الذي يليه، وللعشاء والفجر ساعتان من الأذان
+  if (sh && sh.prayer && (hm < sh.start || hm > sh.end))
+    fail_('توقيع فترة «' + sh.name + '» اليوم متاح من أذان ' + PRAYER_NAMES[sh.prayer] + ' ' + t12_(sh.start) + ' حتى ' + (sh.prayer === 'asr' ? 'أذان المغرب ' : sh.prayer === 'maghrib' ? 'أذان العشاء ' : '') + t12_(sh.end) + '.');
   const winCheck = function (kind) {
-    if (!win.on || !sh) return;
+    if (!win.on || !sh || sh.prayer) return;
     const msg = signWinMsg_(win, sh, kind, hm);
     if (msg) fail_(msg);
   };
-  const strict = !win.on && shifts.length > 1 && sh;
+  const strict = !win.on && shifts.length > 1 && sh && !sh.prayer;
   const checkWindow = function () {
     if (!strict) return;
     const now2 = minsOf_(hm), lo = minsOf_(sh.start) - MULTI_EARLY, hi = minsOf_(sh.end) + MULTI_LATE;
@@ -1112,6 +1126,76 @@ function punch_(s, method, shiftId, loc, manualTime) {
   tag.kind = 'in';
   return tag;
 }
+// ---------- مواقيت الصلاة للدمام (طريقة أم القرى): الفجر 18.5°، العصر على المذهب الجمهوري، العشاء بعد المغرب بـ90 دقيقة (120 في رمضان) ----------
+const PRAYER_LOC = { lat: 26.4207, lng: 50.0888, tz: 3 };
+const PRAYER_NAMES = { fajr: 'الفجر', asr: 'العصر', maghrib: 'المغرب', isha: 'العشاء' };
+function prayerTimesFor_(dateStr, adj, ramadan) {
+  const d2r = Math.PI / 180, r2d = 180 / Math.PI;
+  const sin = function (x) { return Math.sin(x * d2r); }, cos = function (x) { return Math.cos(x * d2r); }, tan = function (x) { return Math.tan(x * d2r); };
+  const asin = function (x) { return r2d * Math.asin(x); }, acos = function (x) { return r2d * Math.acos(x); }, atan2 = function (y, x) { return r2d * Math.atan2(y, x); }, acot = function (x) { return r2d * Math.atan(1 / x); };
+  const fix = function (a, b) { a = a - b * Math.floor(a / b); return a < 0 ? a + b : a; };
+  const p = dateStr.split('-').map(Number);
+  let Y = p[0], M = p[1]; const D = p[2];
+  if (M <= 2) { Y -= 1; M += 12; }
+  const A = Math.floor(Y / 100), B = 2 - A + Math.floor(A / 4);
+  const jd = Math.floor(365.25 * (Y + 4716)) + Math.floor(30.6001 * (M + 1)) + D + B - 1524.5 - PRAYER_LOC.lng / (15 * 24);
+  const sun = function (j) {
+    const Dd = j - 2451545.0, g = fix(357.529 + 0.98560028 * Dd, 360), q = fix(280.459 + 0.98564736 * Dd, 360);
+    const L = fix(q + 1.915 * sin(g) + 0.020 * sin(2 * g), 360), e = 23.439 - 0.00000036 * Dd;
+    const RA = fix(atan2(cos(e) * sin(L), cos(L)) / 15, 24);
+    return { decl: asin(sin(e) * sin(L)), eqt: q / 15 - RA };
+  };
+  const lat = PRAYER_LOC.lat;
+  const noon = function (t) { return fix(12 - sun(jd + t).eqt, 24); };
+  const angleTime = function (angle, t, ccw) {
+    const decl = sun(jd + t).decl, n = noon(t);
+    const T = acos((-sin(angle) - sin(decl) * sin(lat)) / (cos(decl) * cos(lat))) / 15;
+    return n + (ccw ? -T : T);
+  };
+  const asrT = function (t) { const decl = sun(jd + t).decl; return angleTime(-acot(1 + tan(Math.abs(lat - decl))), t); };
+  // تقدير أولي ثم تحسين
+  let f = 5 / 24, a = 13 / 24, s = 18 / 24;
+  for (let k = 0; k < 2; k++) {
+    const F = angleTime(18.5, f, true), As = asrT(a), Ss = angleTime(0.833, s);
+    f = F / 24; a = As / 24; s = Ss / 24;
+  }
+  const shift = PRAYER_LOC.tz - PRAYER_LOC.lng / 15;
+  const toMin = function (h) { return Math.round((h + shift) * 60); };
+  adj = adj || {};
+  const fajr = toMin(f * 24) + (adj.fajr || 0), asr = toMin(a * 24) + (adj.asr || 0), maghrib = toMin(s * 24) + (adj.maghrib || 0);
+  const isha = maghrib - (adj.maghrib || 0) + (ramadan ? 120 : 90) + (adj.isha || 0);
+  const hm = function (m) { m = ((m % 1440) + 1440) % 1440; return ('0' + Math.floor(m / 60)).slice(-2) + ':' + ('0' + (m % 60)).slice(-2); };
+  return { fajr: hm(fajr), asr: hm(asr), maghrib: hm(maghrib), isha: hm(isha) };
+}
+// نافذة الفترة المرتبطة بالصلاة: العصر من أذانه إلى أذان المغرب، والمغرب إلى أذان العشاء، والعشاء والفجر ساعتان من الأذان
+function prayerWindow_(prayer, times) {
+  const add = function (t, m) { const x = Number(t.slice(0, 2)) * 60 + Number(t.slice(3)) + m; return ('0' + Math.floor(x / 60) % 24).slice(-2) + ':' + ('0' + (x % 60)).slice(-2); };
+  if (prayer === 'asr') return { start: times.asr, end: times.maghrib };
+  if (prayer === 'maghrib') return { start: times.maghrib, end: times.isha };
+  if (prayer === 'isha') return { start: times.isha, end: add(times.isha, 120) };
+  if (prayer === 'fajr') return { start: times.fajr, end: add(times.fajr, 120) };
+  return null;
+}
+function prayerAdj_() {
+  const v = S_(getSetting_('prayerAdj') || '0,0,0,0').split(',').map(function (x) { return parseInt(x, 10) || 0; });
+  return { fajr: v[0] || 0, asr: v[1] || 0, maghrib: v[2] || 0, isha: v[3] || 0 };
+}
+function isRamadan_(date) {
+  try { return parseInt(new Intl.DateTimeFormat('en-u-ca-islamic-umalqura', { month: 'numeric', timeZone: 'UTC' }).format(new Date(date + 'T12:00:00Z')), 10) === 9; } catch (e) { return false; }
+}
+function prayerTimesOn_(date) {
+  MEMO.pt = MEMO.pt || {};
+  if (!MEMO.pt[date]) MEMO.pt[date] = prayerTimesFor_(date, prayerAdj_(), isRamadan_(date));
+  return MEMO.pt[date];
+}
+// الفترة بمواعيد يومها: الفترات المرتبطة بالصلاة تتغير تلقائياً كل يوم حسب مواقيت الدمام
+function effShift_(sh, date) {
+  if (!sh || !sh.prayer) return sh;
+  const w = prayerWindow_(sh.prayer, prayerTimesOn_(date));
+  const o = {}; Object.keys(sh).forEach(function (k) { o[k] = sh[k]; });
+  o.start = w.start; o.end = w.end; o.dStart = sh.ds || w.start; o.dEnd = sh.de || w.end;
+  return o;
+}
 function signWin_() {
   const g = function (k) { const v = S_(getSetting_(k)); return v === '' ? null : parseInt(v, 10); };
   return { on: on_('winEnabled'), ib: g('winInBefore'), ia: g('winInAfter'), ob: g('winOutBefore'), oa: g('winOutAfter') };
@@ -1144,7 +1228,7 @@ function dayEdit_(p, s) {
   const del = [];
   per.forEach(function (x) {
     const a = S_(x.in), b = S_(x.out), sid = S_(x.sid);
-    const sh = sid ? findShift_(sid) : null;
+    const sh0 = sid ? findShift_(sid) : null, sh = sh0 ? effShift_(sh0, date) : null;
     if (sid && !sh) fail_('الفترة غير موجودة');
     const i = attFind_(rs, t.id, date, sid, sh);
     if (i >= 0) {
@@ -1195,7 +1279,7 @@ function attBulk_(p, s) {
       if (off && !extra.length) return;
       const ex = reqs.some(function (r) { return r.tid === tid && r.status === 'approved' && r.type === 'absence' && r.from <= d && (r.to || r.from) >= d; });
       const base = off ? [] : t.shiftIds;
-      let shs = shiftsOf_(base.concat(extra.filter(function (x) { return x && base.indexOf(x) < 0; })));
+      let shs = shiftsOf_(base.concat(extra.filter(function (x) { return x && base.indexOf(x) < 0; })), d);
       if (wantSid) shs = shs.filter(function (x) { return x.id === wantSid; });
       const list = shs.length ? shs : (wantSid ? [] : [null]);
       list.forEach(function (sh) {
@@ -1364,7 +1448,7 @@ function state_(s) {
     settings: { workLat: getSetting_('workLat'), workLng: getSetting_('workLng'), workRadius: getSetting_('workRadius'), remindInText: getSetting_('remindInText'), remindOutText: getSetting_('remindOutText'), autoAbsentEnabled: getSetting_('autoAbsentEnabled') !== 'لا', remindersEnabled: getSetting_('remindersEnabled') !== 'لا',
       extraEnabled: on_('extraEnabled'), dutyEnabled: on_('dutyEnabled'), dutyReminderEnabled: on_('dutyReminderEnabled'),
       dutyReminderMinutes: parseInt(getSetting_('dutyReminderMinutes'), 10) || 0, dutyStartText: getSetting_('dutyStartText'), dutyEndText: getSetting_('dutyEndText'),
-      messagesEnabled: on_('messagesEnabled'), msgNotifyEnabled: on_('msgNotifyEnabled'), manualAll: on_('manualAll'), ownerName: ownerName_(), win: signWin_(),
+      messagesEnabled: on_('messagesEnabled'), msgNotifyEnabled: on_('msgNotifyEnabled'), manualAll: on_('manualAll'), ownerName: ownerName_(), win: signWin_(), prayerAdj: prayerAdj_(),
       pushEnabled: on_('pushEnabled'), pushAdminReq: on_('pushAdminReq'), pushInLead: parseInt(getSetting_('pushInLead'), 10) || 0 } };
   const mine = function (x) { return s.role === 'admin' || x.tid === s.id; };
   st.extra = allExtra_().filter(mine).map(function (x) { return { id: x.id, date: x.date, sid: x.sid, tid: x.tid, note: x.note }; });
@@ -1374,7 +1458,7 @@ function state_(s) {
   msgs.sort(function (a, b) { return b.at < a.at ? -1 : b.at > a.at ? 1 : 0; });
   st.messages = msgs.slice(0, 200).map(function (m) { return { id: m.id, tid: m.tid, text: m.text, from: m.from, at: m.at, read: m.read, readAt: m.readAt, by: m.by }; });
   holRows_().forEach(function (h) { st.holidays[h[0]] = h[1]; });
-  allShifts_().forEach(function (x) { st.shifts[x.id] = { name: x.name, start: x.start, end: x.end, grace: x.grace, reqLoc: x.reqLoc, manual: x.manual, ds: x.ds, de: x.de }; });
+  allShifts_().forEach(function (x) { st.shifts[x.id] = { name: x.name, start: x.start, end: x.end, grace: x.grace, reqLoc: x.reqLoc, manual: x.manual, ds: x.ds, de: x.de, prayer: x.prayer }; });
   const att = {};
   rows_('attendance').forEach(function (r) {
     const tid = S_(r[0]), d = D_(r[2]);
@@ -1716,7 +1800,7 @@ function pushDue_(date, hm, tids) {
     const absent = reqs.some(function (r) { return r.tid === tid && r.type === 'absence' && r.status === 'approved' && r.from <= date && r.to >= date; });
     const extraIds = extraShiftIdsFor_(tid, date);
     const baseIds = offDay ? [] : (t.shiftIds || []);
-    const shifts = shiftsOf_(baseIds.concat(extraIds.filter(function (x) { return x && baseIds.indexOf(x) < 0; })));
+    const shifts = shiftsOf_(baseIds.concat(extraIds.filter(function (x) { return x && baseIds.indexOf(x) < 0; })), date);
     if (remOn && !absent) shifts.forEach(function (sh) {
       const i = attFind_(att, tid, date, sh.id, sh);
       const inL = i >= 0 ? splitTimes_(att[i][4]) : [], outL = i >= 0 ? splitTimes_(att[i][5]) : [];
@@ -1731,7 +1815,7 @@ function pushDue_(date, hm, tids) {
     dutyAll.forEach(function (d) {
       if (d.tid !== tid || (d.day !== date && d.day !== dow)) return;
       if (d.day === dow && offDay && extraIds.indexOf(d.sid) < 0) return;
-      const sh = findShift_(d.sid);
+      const sh0 = findShift_(d.sid), sh = sh0 ? effShift_(sh0, date) : null;
       if (!sh) return;
       const tm = d.type === 'end' ? sh.dEnd : sh.dStart, at = minsOf_(tm);
       if (nowM < at - dutyLead || nowM > at + 15) return;

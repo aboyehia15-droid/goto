@@ -477,7 +477,7 @@ const ACT_PERM={qin:'att',editday:'att',saveday:'att',delday:'att',delrange:'att
   addshift:'shifts',editshift:'shifts',delshift:'shifts',assignshift:'shifts',bulkflag:'shifts',addhol:'shifts',delhol:'shifts',bulkopen:'att',bulkload:'att',bulkgo:'att',
   savedutyset:'duty',dutycell:'duty',dutydated:'duty',dutydel:'duty',saveextraset:'duty',saveextra:'duty',extradel:'duty',
   savemsgset:'msgs',sendmsg:'msgs',msgdel:'msgs',
-  savebehavior:'settings',savewin:'settings',savepush:'settings',savelocation:'settings',saveremind:'settings',resolvemap:'settings',
+  savebehavior:'settings',savewin:'settings',saveprayer:'settings',savepush:'settings',savelocation:'settings',saveremind:'settings',resolvemap:'settings',
   newuser:'owner',edituser:'owner',deluser:'owner',saveowner:'owner'};
 function applyPerms(root){
   if(!isAdmin()||isOwner())return;
@@ -488,7 +488,64 @@ const teachersSorted=()=>Object.entries(S.teachers).map(([id,t])=>({id,...t})).s
 const mins=hm=>{const [h,m]=hm.split(':').map(Number);return h*60+m};
 const fmtDur=m=>m<60?`${m} د`:`${Math.floor(m/60)} س${m%60?` ${m%60} د`:''}`;
 const kindLabel=k=>k==='staff'?'موظف':'معلم';
-const shiftText=sh=>sh?`${sh.name?sh.name+': ':''}${t12(sh.start)} – ${t12(sh.end)}`:'';
+// ---------- مواقيت الصلاة للدمام (طريقة أم القرى): الفجر 18.5°، العصر على المذهب الجمهوري، العشاء بعد المغرب بـ90 دقيقة (120 في رمضان) ----------
+const PRAYER_LOC = { lat: 26.4207, lng: 50.0888, tz: 3 };
+const PRAYER_NAMES = { fajr: 'الفجر', asr: 'العصر', maghrib: 'المغرب', isha: 'العشاء' };
+function prayerTimesFor_(dateStr, adj, ramadan) {
+  const d2r = Math.PI / 180, r2d = 180 / Math.PI;
+  const sin = function (x) { return Math.sin(x * d2r); }, cos = function (x) { return Math.cos(x * d2r); }, tan = function (x) { return Math.tan(x * d2r); };
+  const asin = function (x) { return r2d * Math.asin(x); }, acos = function (x) { return r2d * Math.acos(x); }, atan2 = function (y, x) { return r2d * Math.atan2(y, x); }, acot = function (x) { return r2d * Math.atan(1 / x); };
+  const fix = function (a, b) { a = a - b * Math.floor(a / b); return a < 0 ? a + b : a; };
+  const p = dateStr.split('-').map(Number);
+  let Y = p[0], M = p[1]; const D = p[2];
+  if (M <= 2) { Y -= 1; M += 12; }
+  const A = Math.floor(Y / 100), B = 2 - A + Math.floor(A / 4);
+  const jd = Math.floor(365.25 * (Y + 4716)) + Math.floor(30.6001 * (M + 1)) + D + B - 1524.5 - PRAYER_LOC.lng / (15 * 24);
+  const sun = function (j) {
+    const Dd = j - 2451545.0, g = fix(357.529 + 0.98560028 * Dd, 360), q = fix(280.459 + 0.98564736 * Dd, 360);
+    const L = fix(q + 1.915 * sin(g) + 0.020 * sin(2 * g), 360), e = 23.439 - 0.00000036 * Dd;
+    const RA = fix(atan2(cos(e) * sin(L), cos(L)) / 15, 24);
+    return { decl: asin(sin(e) * sin(L)), eqt: q / 15 - RA };
+  };
+  const lat = PRAYER_LOC.lat;
+  const noon = function (t) { return fix(12 - sun(jd + t).eqt, 24); };
+  const angleTime = function (angle, t, ccw) {
+    const decl = sun(jd + t).decl, n = noon(t);
+    const T = acos((-sin(angle) - sin(decl) * sin(lat)) / (cos(decl) * cos(lat))) / 15;
+    return n + (ccw ? -T : T);
+  };
+  const asrT = function (t) { const decl = sun(jd + t).decl; return angleTime(-acot(1 + tan(Math.abs(lat - decl))), t); };
+  // تقدير أولي ثم تحسين
+  let f = 5 / 24, a = 13 / 24, s = 18 / 24;
+  for (let k = 0; k < 2; k++) {
+    const F = angleTime(18.5, f, true), As = asrT(a), Ss = angleTime(0.833, s);
+    f = F / 24; a = As / 24; s = Ss / 24;
+  }
+  const shift = PRAYER_LOC.tz - PRAYER_LOC.lng / 15;
+  const toMin = function (h) { return Math.round((h + shift) * 60); };
+  adj = adj || {};
+  const fajr = toMin(f * 24) + (adj.fajr || 0), asr = toMin(a * 24) + (adj.asr || 0), maghrib = toMin(s * 24) + (adj.maghrib || 0);
+  const isha = maghrib - (adj.maghrib || 0) + (ramadan ? 120 : 90) + (adj.isha || 0);
+  const hm = function (m) { m = ((m % 1440) + 1440) % 1440; return ('0' + Math.floor(m / 60)).slice(-2) + ':' + ('0' + (m % 60)).slice(-2); };
+  return { fajr: hm(fajr), asr: hm(asr), maghrib: hm(maghrib), isha: hm(isha) };
+}
+// نافذة الفترة المرتبطة بالصلاة: العصر من أذانه إلى أذان المغرب، والمغرب إلى أذان العشاء، والعشاء والفجر ساعتان من الأذان
+function prayerWindow_(prayer, times) {
+  const add = function (t, m) { const x = Number(t.slice(0, 2)) * 60 + Number(t.slice(3)) + m; return ('0' + Math.floor(x / 60) % 24).slice(-2) + ':' + ('0' + (x % 60)).slice(-2); };
+  if (prayer === 'asr') return { start: times.asr, end: times.maghrib };
+  if (prayer === 'maghrib') return { start: times.maghrib, end: times.isha };
+  if (prayer === 'isha') return { start: times.isha, end: add(times.isha, 120) };
+  if (prayer === 'fajr') return { start: times.fajr, end: add(times.fajr, 120) };
+  return null;
+}
+
+// مواقيت اليوم (مع تعديل الإدارة بالدقائق) ونوافذ الفترات المرتبطة بالصلاة
+const PT_CACHE={};
+function isRamadanC(d){try{return parseInt(new Intl.DateTimeFormat('en-u-ca-islamic-umalqura',{month:'numeric',timeZone:'UTC'}).format(new Date(d+'T12:00:00Z')),10)===9}catch(e){return false}}
+function prayerTimesOn(d){const a=(S.settings&&S.settings.prayerAdj)||{},k=d+JSON.stringify(a);return PT_CACHE[k]||(PT_CACHE[k]=prayerTimesFor_(d,a,isRamadanC(d)))}
+function effShift(sh,d){if(!sh||!sh.prayer)return sh;const w=prayerWindow_(sh.prayer,prayerTimesOn(d||today()));return {...sh,start:w.start,end:w.end,_eff:true}}
+const prayerShiftLabel=p=>p==='asr'?'من أذان العصر إلى أذان المغرب':p==='maghrib'?'من أذان المغرب إلى أذان العشاء':p==='isha'?'ساعتان من أذان العشاء':p==='fajr'?'ساعتان من أذان الفجر':'';
+const shiftText=sh=>!sh?'':(sh.prayer&&!sh._eff)?`${sh.name?sh.name+': ':''}${prayerShiftLabel(sh.prayer)}`:`${sh.name?sh.name+': ':''}${t12(sh.start)} – ${t12(sh.end)}`;
 const byStart=(a,b)=>mins(a.start)-mins(b.start);
 function personShifts(tid){
   const t=S.teachers[tid];
@@ -503,7 +560,7 @@ const worksOn=(tid,d)=>!offDay(d)||extrasOn(tid,d).length>0;
 function shiftsOn(tid,d){
   const base=offDay(d)?[]:((S.teachers[tid]&&S.teachers[tid].shiftIds)||[]);
   const ids=base.concat(extrasOn(tid,d).map(x=>x.sid).filter(id=>id&&!base.includes(id)));
-  return ids.map(id=>S.shifts[id]?{id,...S.shifts[id]}:null).filter(Boolean).sort(byStart);
+  return ids.map(id=>S.shifts[id]?effShift({id,...S.shifts[id]},d):null).filter(Boolean).sort(byStart);
 }
 /* ---------- المناوبة ---------- */
 const dutyLabel=t=>t==='end'?'مناوبة الانصراف':'مناوبة الاستقبال';
@@ -536,7 +593,7 @@ function periodsOf(tid,d){
   recsOf(tid,d).forEach(r=>{
     let sh=null;
     if(r.ss&&r.se)sh={name:r.sn||'',start:r.ss,end:r.se,grace:r.sg||0};
-    else if(r.sid&&S.shifts[r.sid])sh={...S.shifts[r.sid]};
+    else if(r.sid&&S.shifts[r.sid])sh=effShift({...S.shifts[r.sid]},d);
     const m=assigned.find(a=>(r.sid&&a.id===r.sid)||(!r.sid&&sh&&a.start===sh.start&&a.end===sh.end));
     if(m){used.add(m.id);if(!sh)sh={...m}}
     if(sh&&!sh.name&&m)sh.name=m.name;
@@ -574,6 +631,7 @@ function periodLiveState(tid,p){
 // من لديه أكثر من فترة: لا يُقبل تسجيل حضور (أو عودة) فترته إلا ضمن وقتها المحدد (±MULTI_EARLY/MULTI_LATE دقيقة). الانصراف غير مقيّد بهذا.
 const MULTI_EARLY=15,MULTI_LATE=30;
 function strictWindowBlocked(tid,sh){
+  if(sh&&sh.prayer){const n=nowHM();return (n<sh.start||n>sh.end)?true:null}
   if(winOn())return null;
   if(!sh||shiftsOn(tid,today()).length<=1)return null;
   const now=mins(nowHM()),lo=mins(sh.start)-MULTI_EARLY,hi=mins(sh.end)+MULTI_LATE;
@@ -1172,9 +1230,10 @@ async function doPunch(sid,manualTime){
   if(U.punching){toast('جارٍ تأكيد التسجيل السابق…');return}
   const T=today();
   if(!worksOn(Sess.tid,T)){toast('اليوم ليس يوم دوام لك','bad');return}
-  const sh=sid&&S.shifts[sid]?{id:sid,...S.shifts[sid]}:null;
+  const sh=sid&&S.shifts[sid]?effShift({id:sid,...S.shifts[sid]},T):null;
   const kind=kindForSid(Sess.tid,sid);
-  if(sh&&winOn()){
+  if(sh&&sh.prayer){const hm0=manualTime||nowHM();if(hm0<sh.start||hm0>sh.end){toast(`توقيع فترة «${sh.name}» اليوم متاح من أذان ${PRAYER_NAMES[sh.prayer]} ${t12(sh.start)} حتى ${sh.prayer==='asr'?'أذان المغرب ':sh.prayer==='maghrib'?'أذان العشاء ':''}${t12(sh.end)}.`,'bad');return}}
+  if(sh&&winOn()&&!sh.prayer){
     const pp=periodsOf(Sess.tid,T).find(x=>x.sid===sid),isReturn=kind==='in'&&pp&&pp.rec&&pp.rec.i;
     const hasLeave=excuses(Sess.tid,T).some(x=>x.type==='leave'&&overlaps(x,sh));
     const msg=isReturn||(kind==='out'&&hasLeave)?'':signWinMsg(sh,kind,manualTime||nowHM());
@@ -1481,7 +1540,9 @@ function deleteTeacherModal(id){
 function shiftModal(id){
   const x=id?S.shifts[id]:null;
   openModal(x?'تعديل الفترة':'إضافة فترة',`<div class="field"><label for="sf-n">اسم الفترة</label><input type="text" id="sf-n" maxlength="60" placeholder="مثال: الفترة الصباحية" value="${esc(x?x.name:'')}"></div>
-    <div class="pair"><div class="field"><label for="sf-s">بداية الدوام</label><input type="time" id="sf-s" value="${x?x.start:'07:00'}"></div><div class="field"><label for="sf-e">نهاية الدوام</label><input type="time" id="sf-e" value="${x?x.end:'13:30'}"></div></div>
+    <div class="field"><label for="sf-p">ربط الفترة بمواقيت الصلاة (الدمام)</label><select id="sf-p" data-act-change="sfprayer"><option value="">لا — مواعيد ثابتة</option>${['fajr','asr','maghrib','isha'].map(k=>`<option value="${k}" ${x&&x.prayer===k?'selected':''}>${PRAYER_NAMES[k]}: ${prayerShiftLabel(k)}</option>`).join('')}</select></div>
+    <p class="muted small" id="sf-ph" style="margin:-4px 0 10px;${x&&x.prayer?'':'display:none'}">تتغير مواعيد هذه الفترة تلقائياً كل يوم حسب مواقيت الصلاة في الدمام، ولا يُقبل توقيع الحضور ولا الانصراف إلا ضمنها. مواعيد اليوم: <b id="sf-pt">${x&&x.prayer?(w=>t12(w.start)+' – '+t12(w.end))(effShift(x,today())):''}</b></p>
+    <div class="pair" id="sf-fixed" style="${x&&x.prayer?'display:none':''}"><div class="field"><label for="sf-s">بداية الدوام</label><input type="time" id="sf-s" value="${x?x.start:'07:00'}"></div><div class="field"><label for="sf-e">نهاية الدوام</label><input type="time" id="sf-e" value="${x?x.end:'13:30'}"></div></div>
     <div class="pair"><div class="field"><label for="sf-ds">بداية مناوبة الاستقبال</label><input type="time" id="sf-ds" value="${x&&x.ds?x.ds:''}"></div><div class="field"><label for="sf-de">نهاية مناوبة الانصراف (انصراف آخر طالب)</label><input type="time" id="sf-de" value="${x&&x.de?x.de:''}"></div></div>
     <p class="muted small" style="margin:-4px 0 10px">مناوبة الاستقبال تبدأ من الساعة المحددة حتى بداية الدوام، ومناوبة الانصراف من نهاية الدوام حتى انصراف آخر طالب. اتركهما فارغين لاعتماد بداية الدوام ونهايته. التذكير بالمناوبة يُحسب من هذين الموعدين.</p>
     <div class="field"><label for="sf-g">سماح التأخر والخروج المبكر (دقائق)</label><input type="number" id="sf-g" min="0" max="120" value="${x?x.grace:10}"></div>
@@ -1651,6 +1712,10 @@ function settingsScreen(){
     <div class="pair"><div class="field"><label for="wn-ib">الحضور: قبل بداية الفترة بـ (دقيقة)</label><input type="number" min="0" max="720" id="wn-ib" value="${st.win&&st.win.ib!=null?st.win.ib:''}" placeholder="بلا حد"></div><div class="field"><label for="wn-ia">الحضور: حتى بعد بداية الفترة بـ (دقيقة)</label><input type="number" min="0" max="720" id="wn-ia" value="${st.win&&st.win.ia!=null?st.win.ia:''}" placeholder="بلا حد"></div></div>
     <div class="pair"><div class="field"><label for="wn-ob">الانصراف: قبل نهاية الفترة بـ (دقيقة)</label><input type="number" min="0" max="720" id="wn-ob" value="${st.win&&st.win.ob!=null?st.win.ob:''}" placeholder="بلا حد"></div><div class="field"><label for="wn-oa">الانصراف: حتى بعد نهاية الفترة بـ (دقيقة)</label><input type="number" min="0" max="720" id="wn-oa" value="${st.win&&st.win.oa!=null?st.win.oa:''}" placeholder="بلا حد"></div></div>
     <button class="btn primary" data-act="savewin">حفظ</button></div>
+  <div class="card"><h3>مواقيت الصلاة (الدمام)</h3>
+    <p class="muted small" style="margin-top:0">تُحسب تلقائياً كل يوم بطريقة تقويم أم القرى، وتُستخدم للفترات المرتبطة بالصلاة: العصر من أذانه إلى أذان المغرب، والمغرب إلى أذان العشاء، والعشاء والفجر ساعتان من الأذان. قارنها بتقويم أم القرى، وإن اختلفت عدّلها بالدقائق (مثال: 1 أو -1).</p>
+    ${(()=>{const t=prayerTimesOn(today()),a=st.prayerAdj||{};return `<div class="pair">${['fajr','asr','maghrib','isha'].map(k=>`<div class="field"><label for="pa-${k}">${PRAYER_NAMES[k]} اليوم: <b>${t12(t[k])}</b> — تعديل (دقيقة)</label><input type="number" min="-30" max="30" id="pa-${k}" value="${a[k]||0}"></div>`).join('')}</div>`})()}
+    <button class="btn primary" data-act="saveprayer">حفظ</button></div>
   <div class="card"><h3>موقع العمل</h3><p class="muted small" style="margin-top:0">يُستخدم لتقييد التوقيع بنطاق موقع العمل للفترات التي تفعّل ذلك أعلاه. النطاق الحالي: ${st.workRadius||'—'} متر حول الإحداثيات ${st.workLat||'—'}, ${st.workLng||'—'}.</p>
     <div class="row" style="align-items:flex-end;margin-bottom:8px"><div class="field sp" style="margin:0;min-width:200px"><label for="ml-link">رابط خرائط جوجل (اختياري)</label><input type="text" id="ml-link" placeholder="الصق رابط خرائط جوجل هنا"></div><button class="btn sm" data-act="resolvemap">استخراج الإحداثيات</button></div>
     <div class="pair"><div class="field"><label for="ml-lat">خط العرض (Latitude)</label><input type="text" id="ml-lat" value="${esc(st.workLat||'')}"></div><div class="field"><label for="ml-lng">خط الطول (Longitude)</label><input type="text" id="ml-lng" value="${esc(st.workLng||'')}"></div></div>
@@ -1674,7 +1739,7 @@ function settingsScreen(){
   <div class="card"><div class="row"><h3 style="margin:0">فترات الدوام</h3><span class="sp"></span><button class="btn sm primary" data-act="addshift">${ic('plus')}إضافة فترة</button></div>
     <p class="muted small" style="margin:6px 0 4px">حدّد أوقات كل فترة وعيّن عليها المعلمين والموظفين. يمكن للفرد الواحد أن يكون له أكثر من فترة في اليوم (مثل صباحية ومسائية)، ويسجّل حضوراً وانصرافاً لكل فترة. يُحسب التأخر والخروج المبكر لكل فترة على حدة.</p>
     ${shs.length?`<div class="row" style="margin:2px 0 10px"><button class="btn sm" data-act="bulkflag" data-field="reqLoc" data-value="1">تفعيل الموقع لكل الفترات</button><button class="btn sm" data-act="bulkflag" data-field="reqLoc" data-value="0">إيقافه للكل</button><button class="btn sm" data-act="bulkflag" data-field="manual" data-value="1">تفعيل التسجيل اليدوي للكل</button><button class="btn sm" data-act="bulkflag" data-field="manual" data-value="0">إيقافه للكل</button></div>`:''}
-    ${shs.length?shs.map(([id,x])=>`<div class="li" style="align-items:flex-start;flex-wrap:wrap"><div class="sp" style="min-width:180px"><div class="nm">${esc(x.name)}</div><div class="muted small">${t12(x.start)} – ${t12(x.end)}، سماح ${x.grace} د، عدد الأفراد ${cnt(id)}</div><div class="muted small">المناوبة: الاستقبال ${dutyWhenOf('start',x)} • الانصراف ${dutyWhenOf('end',x)}</div>
+    ${shs.length?shs.map(([id,x])=>`<div class="li" style="align-items:flex-start;flex-wrap:wrap"><div class="sp" style="min-width:180px"><div class="nm">${esc(x.name)}</div><div class="muted small">${x.prayer?`${prayerShiftLabel(x.prayer)} (اليوم ${(w=>t12(w.start)+' – '+t12(w.end))(effShift(x,today()))})`:`${t12(x.start)} – ${t12(x.end)}`}، سماح ${x.grace} د، عدد الأفراد ${cnt(id)}</div><div class="muted small">المناوبة: الاستقبال ${dutyWhenOf('start',x)} • الانصراف ${dutyWhenOf('end',x)}</div>
       <div class="row" style="gap:6px;margin-top:4px"><span class="chip ${x.reqLoc?'pri':''}">${x.reqLoc?'الموقع مفعّل':'بلا قيد موقع'}</span><span class="chip ${x.manual?'pri':''}">${x.manual?'التسجيل اليدوي مفعّل':'بلا تسجيل يدوي'}</span></div></div>
       <div class="row" style="gap:6px"><button class="btn sm" data-act="assignshift" data-id="${esc(id)}">تعيين الأفراد</button><button class="btn sm" data-act="editshift" data-id="${esc(id)}">تعديل</button><button class="btn sm danger" data-act="delshift" data-id="${esc(id)}">حذف</button></div></div>`).join(''):'<div class="empty" style="margin-top:10px">لا توجد فترات بعد. أضف فترة مثل «الفترة الصباحية».</div>'}</div>`;
   else if(cur==='duty')content=dutySettingsHtml();
@@ -2058,7 +2123,7 @@ const A={
   dodelt:d=>act('teacherDelete',{id:d.id,purge:!!$('#dl-purge').checked},r=>r.removed?`تم الحذف مع ${r.removed} سجل حضور`:'تم الحذف',closeModal),
   delreq:d=>{if(confirm('حذف هذا الطلب نهائياً؟'))act('reqDelete',{id:d.id},'تم حذف الطلب')},
   addshift:()=>shiftModal(''), editshift:d=>shiftModal(d.id),
-  saveshift:d=>{const n=$('#sf-n').value.trim();if(!n){toast('اسم الفترة مطلوب','bad');return}const s0=$('#sf-s').value,e0=$('#sf-e').value;if(!s0||!e0||e0<=s0){toast('نهاية الدوام يجب أن تكون بعد بدايته','bad');return}const ds=$('#sf-ds').value,de=$('#sf-de').value;if(ds&&de&&de<=ds){toast('نهاية المناوبة يجب أن تكون بعد بدايتها','bad');return}if(de&&de<s0){toast('نهاية مناوبة الانصراف يجب أن تكون بعد بداية الدوام','bad');return}act('shiftSave',{id:d.id||'',name:n,start:s0,end:e0,grace:$('#sf-g').value||0,reqLoc:$('#sf-loc').checked,manual:$('#sf-man').checked,dutyStart:ds,dutyEnd:de},'تم حفظ الفترة',closeModal)},
+  saveshift:d=>{const n=$('#sf-n').value.trim();if(!n){toast('اسم الفترة مطلوب','bad');return}const pr=$('#sf-p').value;const s0=pr?effShift({prayer:pr},today()).start:$('#sf-s').value,e0=pr?effShift({prayer:pr},today()).end:$('#sf-e').value;if(!s0||!e0||e0<=s0){toast('نهاية الدوام يجب أن تكون بعد بدايته','bad');return}const ds=$('#sf-ds').value,de=$('#sf-de').value;if(ds&&de&&de<=ds){toast('نهاية المناوبة يجب أن تكون بعد بدايتها','bad');return}if(de&&de<s0){toast('نهاية مناوبة الانصراف يجب أن تكون بعد بداية الدوام','bad');return}act('shiftSave',{id:d.id||'',name:n,start:s0,end:e0,grace:$('#sf-g').value||0,reqLoc:$('#sf-loc').checked,manual:$('#sf-man').checked,dutyStart:ds,dutyEnd:de,prayer:pr},'تم حفظ الفترة',closeModal)},
   bulkflag:d=>{const on=d.value==='1';if(confirm(`${on?'تفعيل':'إيقاف'} ${d.field==='reqLoc'?'اشتراط الموقع':'التسجيل اليدوي'} لكل الفترات؟`))act('shiftSetFlagAll',{field:d.field,value:on},'تم التحديث')},
   resolvemap:()=>{const link=$('#ml-link').value.trim();if(!link){toast('الصق الرابط أولاً','bad');return}act('resolveMapLink',{url:link},r=>`تم استخراج الإحداثيات (${r.lat}, ${r.lng})`)},
   savelocation:()=>{const lat=$('#ml-lat').value.trim(),lng=$('#ml-lng').value.trim(),r0=$('#ml-r').value;if(!lat||!lng){toast('أدخل الإحداثيات','bad');return}act('settingsSave',{workLat:lat,workLng:lng,workRadius:r0},'تم حفظ الموقع')},
@@ -2093,6 +2158,7 @@ const A={
     act('msgSend',{text,tids:t,from:$('#ms-d').value},r=>`تم إرسال ${r.sent} ${r.sent>1?'رسائل':'رسالة'}`)},
   msgdel:d=>{if(confirm('حذف هذه الرسالة؟ ستختفي من صفحة المستلم أيضاً.'))act('msgDelete',{id:d.id},'تم الحذف')},
   msgread:d=>act('msgRead',{id:d.id},'شكراً، تم تأكيد الاطلاع'),
+  saveprayer:()=>{const v=['fajr','asr','maghrib','isha'].map(k=>parseInt($('#pa-'+k).value,10)||0);if(v.some(x=>x<-30||x>30)){toast('التعديل بين -30 و30 دقيقة','bad');return}act('settingsSave',{prayerAdj:v.join(',')},'تم حفظ تعديل المواقيت')},
   savewin:()=>{const v=id=>$(id).value.trim(),p={winEnabled:$('#wn-on').checked,winInBefore:v('#wn-ib'),winInAfter:v('#wn-ia'),winOutBefore:v('#wn-ob'),winOutAfter:v('#wn-oa')};for(const k of ['winInBefore','winInAfter','winOutBefore','winOutAfter']){const x=p[k];if(x!==''&&(!/^\d+$/.test(x)||+x>720)){toast('أدخل عدد دقائق بين 0 و720، أو اتركها فارغة','bad');return}}act('settingsSave',p,'تم حفظ حدود فترة السماح')},
   savebehavior:()=>act('settingsSave',{autoAbsentEnabled:$('#tg-absent').checked,remindersEnabled:$('#tg-remind').checked,manualAll:$('#tg-manual').checked},'تم الحفظ'),
   delshift:d=>{if(confirm('حذف هذه الفترة؟'))act('shiftDelete',{id:d.id},'تم حذف الفترة')},
@@ -2149,6 +2215,7 @@ document.addEventListener('change',e=>{
   }
   if(el.dataset&&el.dataset.actChange){
     if(el.dataset.actChange==='bulkmode'){const c=el.value==='custom',b=$('#bf-times');if(b)b.style.display=c?'':'none'}
+    if(el.dataset.actChange==='sfprayer'){const v=el.value;$('#sf-fixed').style.display=v?'none':'';$('#sf-ph').style.display=v?'':'none';if(v){const w=effShift({prayer:v},today());$('#sf-pt').textContent=t12(w.start)+' – '+t12(w.end)}}
     if(el.dataset.actChange==='holfrom'){const t=$('#hd-t');if(t&&(!t.value||t.value<el.value))t.value=el.value}
     return;
   }
