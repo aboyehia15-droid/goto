@@ -141,7 +141,7 @@ function api(req) {
   MEMO = {};
   try {
     const a = String(req.action || '');
-    const pub = { boot: boot_, firstAdmin: firstAdmin_, login: login_, register: register_ };
+    const pub = { boot: boot_, firstAdmin: firstAdmin_, login: login_, register: register_, portalLogin: portalLogin_ };
     if (pub[a]) return { ok: true, data: pub[a](req) };
     const me = auth_(req.token);
     const R = ROUTES[a];
@@ -468,6 +468,44 @@ function login_(r) {
     throw new Error('اسم الدخول أو كلمة المرور غير صحيحة');
   }
   cache.remove(key);
+  if (u.status === U_PENDING) throw new Error('حسابك بانتظار موافقة المدير');
+  if (u.status !== U_ACTIVE) throw new Error('حسابك موقوف، راجع المدير');
+  setUserCells_(u.row, { lastLogin: now_() });
+  return { token: token_(u), user: publicUser_(u) };
+}
+// ---------- الدخول ببيانات بوابة المجمع (نفس اسم المستخدم وكلمة المرور) ----------
+const IBT_SSO = 'https://script.google.com/macros/s/AKfycby9ujTIa9kMjLLriNtv336TgpKCy1QCDpqsH1-YN9anMq2rZdQFLrgHSKABIv8Ltxv1Ug/exec';
+function ibtSso_(payload) {
+  try {
+    const res = UrlFetchApp.fetch(IBT_SSO, { method: 'post', contentType: 'text/plain;charset=utf-8', payload: JSON.stringify(payload), followRedirects: true, muteHttpExceptions: true });
+    return JSON.parse(res.getContentText());
+  } catch (e) { return { ok: false, net: true, error: 'تعذّر الاتصال ببوابة المجمع، حاول بعد قليل' }; }
+}
+function normN_(s) {
+  return String(s || '').replace(/[ً-ٰٟـ]/g, '').replace(/[أإآٱ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/\s+/g, ' ').trim().toLowerCase();
+}
+function portalLogin_(r) {
+  let pu = null;
+  if (r.ticket) {
+    const v = ibtSso_({ action: 'ssoRedeem', ticket: String(r.ticket), app: 'masrofat' });
+    if (!v.ok) throw new Error(v.error || 'رابط الدخول غير صالح');
+    pu = v.user;
+  } else {
+    const v = ibtSso_({ action: 'ssoVerify', app: 'masrofat', username: r.username, password: r.password });
+    if (v.ok) pu = v.user;
+    else {
+      if (!v.net) { try { return login_(r); } catch (e) { if (v.notFound) throw e; } } // بيانات المصروفات السابقة ما زالت تعمل
+      throw new Error(v.error || 'بيانات الدخول غير صحيحة');
+    }
+  }
+  const all = users_(), un = String(pu.username || '').toLowerCase(), q = normN_(pu.name);
+  let u = all.filter(function (x) { return un && x.username.toLowerCase() === un; })[0];
+  if (!u) { const byName = all.filter(function (x) { return normN_(x.name) === q; }); if (byName.length === 1) u = byName[0]; }
+  if (!u) {
+    const near = all.filter(function (x) { const f = normN_(x.name); return f.length >= 3 && (f.indexOf(q) === 0 || q.indexOf(f) === 0); });
+    if (near.length === 1) u = near[0];
+  }
+  if (!u) throw new Error('لم نجد حساب «' + pu.name + '» في المصروفات. اطلب من المدير إضافتك بالاسم نفسه الموجود في بوابة المجمع.');
   if (u.status === U_PENDING) throw new Error('حسابك بانتظار موافقة المدير');
   if (u.status !== U_ACTIVE) throw new Error('حسابك موقوف، راجع المدير');
   setUserCells_(u.row, { lastLogin: now_() });

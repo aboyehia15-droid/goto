@@ -412,7 +412,7 @@ function setActive(role){ActiveRole=role;Sess=role?Slots[role]:null;if(role)Stor
 const API_URL=/^https:\/\/script\.google\.com\//.test(String(window.API_URL||'').trim())?String(window.API_URL).trim():'';
 const PWA=!!API_URL&&!(window.google&&window.google.script);
 // الاتصال بالخادم: مهلة محددة حتى لا يعلق التطبيق، وإعادة محاولة تلقائية واحدة للعمليات الآمنة (الدخول وجلب البيانات)
-const CALL_SAFE={state:1,list:1,ver:1,login:1,nameLogin:1,adminLogin:1,pushKey:1,audit:1,adminList:1};
+const CALL_SAFE={state:1,list:1,ver:1,login:1,nameLogin:1,portalLogin:1,adminLogin:1,pushKey:1,audit:1,adminList:1};
 function call(action,payload,_retry){
   const pl=Object.assign({},payload||{});if(Sess&&Sess.token)pl.token=Sess.token;
   const req={action,payload:pl};
@@ -447,7 +447,7 @@ function ibtVault(e){try{if(!e||!e.pw||!e.name)return;const n=String(e.name).tri
 const _ibtCall=call;
 call=function(action,payload,_retry){const p=payload||{},was=Sess?{name:Sess.name,role:Sess.role}:null;const pr=_ibtCall(action,payload,_retry);
   pr.then(r=>{try{
-    if(action==='nameLogin'||action==='activate')ibtVault({name:r.name,role:r.role,pw:p.pin});
+    if(action==='activate'||(action==='nameLogin'))ibtVault({name:r.name,role:r.role,pw:p.pin});
     else if(action==='changePin'&&was)ibtVault({name:was.name,role:was.role,pw:p.newPin});
     else if(action==='userSave'&&p.pin)ibtVault({name:p.name,role:'admin',pw:p.pin});
     else if(action==='teacherSetPin'){const t=(S.teachers||{})[p.id]||{};ibtVault({name:t.name||'',role:'teacher',pw:p.pin})}
@@ -835,12 +835,10 @@ function loginScreen(){
   const admin=U.lmode==='admin';
   let body;
   const pinField=(id,label,ac)=>`<div class="field"><label for="${id}">${label}</label><input class="pin" type="password" inputmode="numeric" autocomplete="${ac}" id="${id}" maxlength="8" data-enter="dologin"></div>`;
-  const nameField=`<div class="field"><label for="lname">${admin?'اسم المستخدم':'اسمك'}</label><input id="lname" type="text" autocomplete="username" dir="auto" placeholder="${admin?'اسمك كما سجّلته الإدارة':'اكتب اسمك (الأول أو الكامل)'}" value="${esc(U.lname||'')}"></div>`;
-  if(admin){
-    body=nameField+pinField('lp','رمز الدخول','current-password')+`<button class="btn primary" data-act="dologin">دخول</button>`;
-  }
-  else if(!U.first){
-    body=nameField+pinField('lp','رمز الدخول','current-password')+`<button class="btn primary" data-act="dologin">دخول</button>`
+  const nameField=`<div class="field"><label for="lname">اسم المستخدم</label><input id="lname" type="text" autocomplete="username" dir="auto" placeholder="نفس اسم المستخدم في بوابة المجمع" value="${esc(U.lname||'')}"></div>`;
+  const pwField=`<div class="field"><label for="lp">كلمة المرور</label><input type="password" autocomplete="current-password" id="lp" maxlength="60" dir="ltr" data-enter="dologin"></div>`;
+  if(!U.first){
+    body=`<p class="muted small" style="margin-top:0">🏠 ادخل بنفس اسم المستخدم وكلمة المرور التي تدخل بها بوابة المجمع.</p>`+nameField+pwField+`<button class="btn primary" data-act="dologin">دخول</button>`
       +`<p class="muted small" style="margin-top:12px;text-align:center"><button class="btn sm" data-act="lfirst">أول مرة؟ فعّل حسابك</button></p>`;
     if(!U.list.length)body=empty('لم تضف الإدارة الأسماء بعد.');
   }
@@ -854,7 +852,7 @@ function loginScreen(){
   }
   const cancel=U.addMode?`<button class="btn sm" data-act="canceladd" style="margin-bottom:12px">${ic('prev')}العودة لحسابي</button>`:'';
   return `<div class="card" style="max-width:460px;margin-inline:auto">${cancel}<h2>${U.addMode?'إضافة حساب آخر على هذا الجهاز':'تسجيل الدخول'}</h2>
-    ${installCard()}<div class="seg" role="group" aria-label="نوع الحساب" style="margin:10px 0 14px"><button data-act="lmode" data-v="teacher" aria-pressed="${!admin}" ${U.addMode?'disabled':''}>معلم / موظف</button><button data-act="lmode" data-v="admin" aria-pressed="${admin}" ${U.addMode?'disabled':''}>الإدارة</button></div>${body}</div>`;
+    ${installCard()}${body}</div>`;
 }
 async function afterLogin(r){
   Slots[r.role]={token:r.token,role:r.role,tid:r.tid||'',uid:r.uid||'',name:r.name};saveSlot(r.role);
@@ -868,15 +866,29 @@ function maybeGreet(){
   if(Sess&&Sess.role==='teacher'&&S.me&&!window.__sumShown){window.__sumShown=true;setTimeout(()=>toast(monthSummaryLine(S.me.id)),450)}
 }
 async function doLogin(){
-  const pin=($('#lp')||{}).value||'';
-  if(!/^\d{4,8}$/.test(pin)){toast('اكتب الرمز (4 إلى 8 أرقام)','bad');return}
+  const pw=(($('#lp')||{}).value||'').trim();
   const nm=(($('#lname')||{}).value||'').trim();
-  if(nm.length<2){toast('اكتب اسمك','bad');return}
+  if(nm.length<2){toast('اكتب اسم المستخدم','bad');return}
+  if(!pw){toast('اكتب كلمة المرور','bad');return}
   U.lname=nm;try{Store.set('att_lname',nm)}catch(e){}
   await guard(async()=>{
-    const r=await call('nameLogin',{name:nm,pin,mode:U.lmode==='admin'?'admin':'teacher'});
-    await afterLogin(r);
+    const r=await call('portalLogin',{username:nm,password:pw,mode:U.lmode==='admin'?'admin':'teacher'});
+    await afterPortalLogin(r);
   });
+}
+/* الدخول ببيانات البوابة قد يفتح الحساب الشخصي وحساب الإدارة معًا (كالمشرف) */
+async function afterPortalLogin(r){
+  const acc=(r&&r.accounts)||[];if(!acc.length)throw new Error('لم يُعثر على حسابك');
+  acc.forEach(a=>{Slots[a.role]={token:a.token,role:a.role,tid:a.tid||'',uid:a.uid||'',name:a.name};saveSlot(a.role)});
+  const first=acc.find(a=>a.role==='teacher')||acc[0];
+  await afterLogin(first);
+  if(acc.length>1)setTimeout(()=>toast('دخلت بحسابك الشخصي وحساب الإدارة — بدّل بينهما من الأزرار أعلى الشاشة','ok'),700);
+}
+/* الدخول من بوابة المجمع مباشرة (تذكرة لمرة واحدة في الرابط) */
+async function ssoFromPortal(){
+  const m=/[#&]ibt=([A-Za-z0-9]{20,80})/.exec(location.hash||'');if(!m)return false;
+  try{history.replaceState(null,'',location.pathname+location.search)}catch(e){location.hash=''}
+  let ok=false;await guard(async()=>{const r=await call('portalLogin',{ticket:m[1]});await afterPortalLogin(r);ok=true});return ok;
 }
 async function doActivate(){
   const p1=($('#lp')||{}).value||'',p2=($('#lp2')||{}).value||'';
@@ -2286,6 +2298,7 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden)poll()});
 /* ---------- البدء ---------- */
 (async function init(){
   $('#logoTA').src=LOGO_TA;$('#logoIB').src=LOGO_IB;
+  if(/[#&]ibt=/.test(location.hash||'')){render();if(await ssoFromPortal())return;}
   if(Sess&&loadCached())render();
   if(Sess){
     try{await loadState();maybeGreet()}

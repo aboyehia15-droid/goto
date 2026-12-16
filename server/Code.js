@@ -141,6 +141,7 @@ function api(req) {
       case 'login': return login_(p);
       case 'adminLogin': return adminLogin_(p);
       case 'nameLogin': return nameLogin_(p);
+      case 'portalLogin': return portalLogin_(p);
       case 'pushKey': return { ok: true, key: vapid_().pub };
     }
     const s = session_(p.token);
@@ -673,12 +674,12 @@ function session_(token) {
       return { role: 'admin', id: 'admin', name: ownerName_(), owner: true, perms: Object.keys(PERMS) };
     }
     const u = findUser_(f[1]);
-    if (!u || !u.active || !u.pin || hv_(u.pin) !== f[3]) authFail_();
+    if (!u || !u.active || hv_(u.pin || 'portal') !== f[3]) authFail_();
     return { role: 'admin', id: u.id, name: u.name, owner: false, perms: u.perms };
   }
   if (f[0] === 'teacher') {
     const t = findTeacher_(f[1]);
-    if (!t || !t.active || !t.pin || hv_(t.pin) !== f[3]) authFail_();
+    if (!t || !t.active || hv_(t.pin || 'portal') !== f[3]) authFail_();
     return { role: 'teacher', id: t.id, name: t.name, teacherRole: t.role, kind: t.kind, shiftIds: t.shiftIds };
   }
   authFail_();
@@ -805,6 +806,61 @@ function normName_(s) {
     .replace(/[٠-٩]/g, function (d) { return d.charCodeAt(0) - 1632; }).replace(/\s+/g, ' ').trim().toLowerCase();
 }
 function nameHit_(full, q) { const f = normName_(full); return f === q || (' ' + f + ' ').indexOf(' ' + q + ' ') >= 0 || (q.length >= 3 && f.indexOf(q) === 0); }
+// ---------- الدخول ببيانات بوابة المجمع (نفس اسم المستخدم وكلمة المرور) ----------
+const IBT_SSO = 'https://script.google.com/macros/s/AKfycby9ujTIa9kMjLLriNtv336TgpKCy1QCDpqsH1-YN9anMq2rZdQFLrgHSKABIv8Ltxv1Ug/exec';
+function ibtSso_(payload) {
+  let res;
+  try { res = UrlFetchApp.fetch(IBT_SSO, { method: 'post', contentType: 'text/plain;charset=utf-8', payload: JSON.stringify(payload), followRedirects: true, muteHttpExceptions: true }); }
+  catch (e) { return { ok: false, net: true, error: 'تعذّر الاتصال ببوابة المجمع، حاول بعد قليل' }; }
+  try { return JSON.parse(res.getContentText()); } catch (e) { return { ok: false, net: true, error: 'تعذّر الاتصال ببوابة المجمع، حاول بعد قليل' }; }
+}
+function portalLogin_(p) {
+  let pu = null, err = '', err2 = null;
+  if (p.ticket) {
+    const r = ibtSso_({ action: 'ssoRedeem', ticket: S_(p.ticket), app: 'hodoor' });
+    if (!r.ok) fail_(r.error || 'رابط الدخول غير صالح');
+    pu = r.user;
+  } else {
+    const un = S_(p.username).trim(), pw = S_(p.password).trim();
+    if (un.length < 2 || !pw) fail_('اكتب اسم المستخدم وكلمة المرور');
+    const r = ibtSso_({ action: 'ssoVerify', app: 'hodoor', username: un, password: pw });
+    if (r.ok) pu = r.user;
+    else {
+      err = r.error || 'بيانات الدخول غير صحيحة';
+      const pin = pw.replace(/[٠-٩]/g, function (d) { return d.charCodeAt(0) - 1632; });
+      if (validPin_(pin) && !r.net) { // الطريقة السابقة: الاسم والرمز (لمن لم يُنشأ له حساب في البوابة)
+        const got = [];
+        ['teacher', 'admin'].forEach(function (md) { try { got.push(nameLogin_({ name: un, pin: pin, mode: md })); } catch (e) { if (!err2) err2 = e; } });
+        if (got.length) return { ok: true, accounts: got };
+        if (r.notFound && err2) throw err2;
+      }
+      fail_(err);
+    }
+  }
+  const acc = portalAccounts_(pu);
+  if (!acc.length) fail_('لم نجد حساب «' + pu.name + '» في الحضور والانصراف. اطلب من الإدارة إضافتك بالاسم نفسه الموجود في بوابة المجمع.');
+  return { ok: true, accounts: acc, portalName: pu.name };
+}
+function portalAccounts_(pu) {
+  const q = normName_(pu.name), out = [];
+  const match = function (list) { // تطابق الاسم كاملاً، أو أن يكون أحد الاسمين بداية الآخر
+    const ex = list.filter(function (x) { return normName_(x.name) === q; });
+    if (ex.length === 1) return ex[0];
+    if (ex.length > 1) return null;
+    const near = list.filter(function (x) { const f = normName_(x.name); return f.length >= 3 && q.length >= 3 && (nameHit_(x.name, q) || nameHit_(pu.name, f)); });
+    return near.length === 1 ? near[0] : null;
+  };
+  const t = match(allTeachers_().filter(function (x) { return x.active; }));
+  if (t) out.push({ token: makeToken_('teacher', t.id, t.pin || 'portal'), role: 'teacher', tid: t.id, uid: '', name: t.name });
+  if (pu.role === 'admin' || pu.role === 'supervisor') {
+    let u = match(allUsers_().filter(function (x) { return x.active; }));
+    if (u) { out.push({ token: makeToken_('admin', u.id, u.pin || 'portal'), role: 'admin', tid: '', uid: u.id, name: u.name }); log_({ name: u.name }, 'تسجيل دخول الإدارة (بوابة المجمع)', ''); }
+    else if (pu.role === 'admin' && getSetting_('adminPin')) { // مدير البوابة = المدير العام
+      out.push({ token: makeToken_('admin', 'admin', getSetting_('adminPin')), role: 'admin', tid: '', uid: 'admin', name: ownerName_() }); log_({ name: ownerName_() }, 'تسجيل دخول الإدارة (بوابة المجمع)', '');
+    }
+  }
+  return out;
+}
 function nameLogin_(p) {
   const q = normName_(p.name), pin = String(p.pin || '');
   if (q.length < 2) fail_('اكتب اسمك');
