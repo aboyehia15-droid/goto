@@ -854,6 +854,19 @@ function portalAccounts_(pu) {
   if (t) out.push({ token: makeToken_('teacher', t.id, t.pin || 'portal'), role: 'teacher', tid: t.id, uid: '', name: t.name });
   if (pu.role === 'admin' || pu.role === 'supervisor') {
     let u = match(allUsers_().filter(function (x) { return x.active; }));
+    // مشرف البوابة يدخل الإدارة بكلمة مروره في البوابة: يُنشأ له حساب إدارة بكامل الصلاحيات تلقائياً عند أول دخول
+    // (إلا إن كان المدير قد أوقف حسابه، فيبقى موقوفاً؛ ويمكن للمدير تقليل صلاحياته من «المستخدمون والصلاحيات»)
+    if (!u && pu.role === 'supervisor' && !match(allUsers_())) {
+      u = withLock_(function () {
+        const again = match(allUsers_());
+        if (again) return again.active ? again : null;
+        const id = rid_('u');
+        appendRow_('users', [id, clip_(pu.name, 60), '', Object.keys(PERMS).join(','), 'نعم', new Date().toISOString(), 'بوابة المجمع (مشرف)']);
+        log_({ name: pu.name }, 'إضافة مستخدم إدارة تلقائياً من بوابة المجمع', pu.name + ' — كل الصلاحيات');
+        bump_();
+        return findUser_(id);
+      });
+    }
     if (u) { out.push({ token: makeToken_('admin', u.id, u.pin || 'portal'), role: 'admin', tid: '', uid: u.id, name: u.name }); log_({ name: u.name }, 'تسجيل دخول الإدارة (بوابة المجمع)', ''); }
     else if (pu.role === 'admin' && getSetting_('adminPin')) { // مدير البوابة = المدير العام
       out.push({ token: makeToken_('admin', 'admin', getSetting_('adminPin')), role: 'admin', tid: '', uid: 'admin', name: ownerName_() }); log_({ name: ownerName_() }, 'تسجيل دخول الإدارة (بوابة المجمع)', '');
